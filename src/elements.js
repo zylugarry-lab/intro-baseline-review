@@ -17,9 +17,9 @@ export function extractCore(raw) {
   const duration = fieldDuration(basic);
   const opening = fieldOpening(basic);
   const lock = fieldLock(text);
-  const fees = fieldFees(basic);
+  const fees = fieldFees(basic, text);
   const amounts = fieldAmounts(text);
-  const performance = fieldPerformance(basic);
+  const performance = fieldPerformance(basic, text);
   const risk = fieldRisk(basic);
   const notes = [];
   if (!name) notes.push("未识别产品名称，请在要素表中手改。");
@@ -104,8 +104,14 @@ function performanceText(core, manual) {
   const mode = manual.perfMode || "auto";
   const p = core.performance || { mode: "announce" };
   if (mode === "none" || (mode === "auto" && p.mode === "none")) return NO_PERFORMANCE_FEE;
+  if (mode === "verbatim" || (mode === "auto" && p.mode === "verbatim")) {
+    return String(p.text || "").trim();
+  }
   if (mode === "excess" || (mode === "auto" && p.mode === "excess")) {
     const ratio = num(manual.r1 || p.ratio) || "20";
+    if (p.variant === "plain") {
+      return withPerformanceNote(`当R≤R'时，本集合计划不提取业绩报酬；当R＞R'时，对超过部分提取${ratio}%的业绩报酬，即E=K×(R-R')×${ratio}%×T/365。`);
+    }
     return withPerformanceNote(`当R≤max(0,R')时，本集合计划不提取业绩报酬；当R＞max(0,R')时，对超过部分提取${ratio}%的业绩报酬，即E=K×【R-max(0,R')】×${ratio}%×T/365。`);
   }
   let text;
@@ -244,15 +250,19 @@ function investmentBlock(basic, anchorRe, stopRe) {
 }
 
 function fieldDuration(basic) {
-  const months = basic.match(/存续期限(?:为)?\s*(?:自成立之日起)?\s*([0-9０-９]+\s*个月(?:（可展期）|\(可展期\))?)/);
+  const months = basic.match(/存续期限(?:为)?\s*(?:自成立之日起)?\s*((?:满)?\s*[0-9０-９]+\s*个月(?:（可展期）|\(可展期\))?)/);
   if (months) {
     const span = months[1].replace(/\s+/g, "").replace(/^自成立之日起/, "");
     const sentence = `本集合计划存续期限为自成立之日起${span}`;
     return sentence.endsWith("。") ? sentence : `${sentence}。`;
   }
-  const m = basic.match(/存续期限(?:为)?\s*(?:自成立之日起)?\s*([0-9０-９一二三四五六七八九十]+\s*年(?:（可展期）|\(可展期\))?)/);
+  const m = basic.match(/存续期限(?:为)?\s*(?:自成立之日起)?\s*((?:满)?\s*[0-9０-９一二三四五六七八九十]+\s*年(?:（可展期）|\(可展期\))?)/);
   if (!m) return "";
   const years = m[1].replace(/\s+/g, "");
+  if (years.startsWith("满")) {
+    const sentence = `本集合计划存续期限为自成立之日起${years}`;
+    return sentence.endsWith("。") ? sentence : `${sentence}。`;
+  }
   return years.startsWith("自") ? years : `自成立之日起${years.replace(/^自成立之日起/, "")}`;
 }
 
@@ -312,11 +322,18 @@ function compact(text) {
   return String(text || "").replace(/\s*\n+\s*/g, "").replace(/[ \t]{2,}/g, " ").trim();
 }
 
-function fieldFees(basic) {
-  const participate = participateTiers(basic) || bracketTiers(basic) || percentNear(basic, /(?:存续期)?参与费率|认购\/参与费率/);
-  const exit = percentNear(basic, /退出费率/);
-  const management = percentNear(basic, /年固定管理费率|管理费率/);
-  const custody = percentNear(basic, /年托管费率|托管费率/);
+function fieldFees(basic, text = basic) {
+  const sources = basic === text ? [basic] : [basic, text];
+  let participate = "";
+  let exit = "";
+  let management = "";
+  let custody = "";
+  for (const source of sources) {
+    if (!participate) participate = participateTiers(source) || bracketTiers(source) || percentNear(source, /(?:存续期)?参与费率|认购\/参与费率/);
+    if (!exit) exit = percentNear(source, /退出费率/);
+    if (!management) management = percentNear(source, /年固定管理费率|管理费率/);
+    if (!custody) custody = percentNear(source, /年托管费率|托管费率/);
+  }
   return { participateRate: participate, exitRate: exit, managementFee: management, custodyFee: custody };
 }
 
@@ -382,22 +399,45 @@ function amountHit(text, patterns) {
   return { value: "", around: "" };
 }
 
-function fieldPerformance(basic) {
+function fieldPerformance(basic, text = basic) {
   const waived = basic.match(/(本集合计划|本计划)不收取业绩报酬[^。\n]*/);
   if (waived) return { mode: "none", sentence: `${waived[0].replace(/[。.]?$/, "")}。` };
   if (/不(?:提取|计提|收取)业绩报酬/.test(basic)) return { mode: "none" };
-  const excess = basic.match(/R\s*[≤<=]\s*max\s*[（(]\s*0\s*[,，]\s*R['’′]\s*[）)][\s\S]{0,160}?R\s*[>＞]\s*max\s*[（(]\s*0\s*[,，]\s*R['’′]\s*[）)][\s\S]{0,40}?(\d+(?:\.\d+)?)\s*%/);
-  if (excess) return { mode: "excess", ratio: stripZero(excess[1]) };
+  const verbatim = extractCyclePerformance(text) || extractCyclePerformance(basic);
+  if (verbatim) return { mode: "verbatim", text: verbatim };
+  const scope = `${basic}\n${text}`;
+  const excess = scope.match(/R\s*[≤<=]\s*max\s*[（(]\s*0\s*[,，]\s*R['’′]\s*[）)][\s\S]{0,160}?R\s*[>＞]\s*max\s*[（(]\s*0\s*[,，]\s*R['’′]\s*[）)][\s\S]{0,40}?(\d+(?:\.\d+)?)\s*%/);
+  if (excess) return { mode: "excess", ratio: stripZero(excess[1]), variant: "max" };
+  const plain = scope.match(/R\s*[≤<=]\s*R['’′][\s\S]{0,160}?R\s*[>＞]\s*R['’′][\s\S]{0,80}?(\d+(?:\.\d+)?)\s*%/);
+  if (plain) return { mode: "excess", ratio: stripZero(plain[1]), variant: "plain" };
   if (/R1/.test(basic) && /R2/.test(basic) && /5%/.test(basic) && /50%/.test(basic)) {
     return { mode: "tier", r1: "5", r2: "50" };
   }
-  const stated = basic.match(/计提基准\s*(\d+(?:\.\d+)?)\s*%[^。\n]{0,24}?提取\s*(\d+(?:\.\d+)?)\s*%/);
+  const stated = basic.match(/计提基准\s*(\d+(?:\.\d+)?)\s*%[^。\n]{0,24}?提取\s*(\d+(?:\.\d+)?)\s*%/)
+    || text.match(/计提基准\s*(\d+(?:\.\d+)?)\s*%[^。\n]{0,24}?提取\s*(\d+(?:\.\d+)?)\s*%/);
   if (stated) return { mode: "single", benchmark: stripZero(stated[1]), ratio: stripZero(stated[2]) };
-  const ratioOnly = basic.match(/超过业绩报酬计提基准的部分提取\s*(\d+(?:\.\d+)?)\s*%/);
+  const ratioOnly = scope.match(/超过业绩报酬计提基准的部分提取\s*(\d+(?:\.\d+)?)\s*%/);
   if (ratioOnly) return { mode: "announce", ratio: stripZero(ratioOnly[1]) };
-  const loose = basic.match(/提取\s*(\d+(?:\.\d+)?)\s*%[^。\n]{0,12}业绩报酬/);
+  const loose = basic.match(/提取\s*(\d+(?:\.\d+)?)\s*%[^。\n]{0,12}业绩报酬/)
+    || text.match(/提取\s*(\d+(?:\.\d+)?)\s*%[^。\n]{0,12}(?:作为)?(?:管理人)?业绩报酬/);
   if (loose) return { mode: "announce", ratio: stripZero(loose[1]) };
   return { mode: "announce" };
+}
+
+/** Copy the cycle-style definition + formula + accrual-day + standard block as written. */
+function extractCyclePerformance(text) {
+  const source = String(text || "");
+  const start = source.search(/R为每个运作周期的年化收益率[；;]/);
+  if (start < 0) return "";
+  const rest = source.slice(start);
+  const standard = rest.match(/业绩报酬计提标准为：\s*\n?\s*当R\s*[>＞]\s*R['’′]时[^\n]*/);
+  if (!standard) return "";
+  const end = standard.index + standard[0].length;
+  return rest.slice(0, end)
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 function fieldRisk(basic) {
