@@ -359,6 +359,69 @@ const excessFee = composeElements(extractCore("6、业绩报酬\nR≤max(0,R’)
 check(excessFee.startsWith("当R≤max(0,R')时，本集合计划不提取业绩报酬；当R＞max(0,R')时，对超过部分提取20%的业绩报酬") && !excessFee.includes("1）当R≤R1时") && excessFee.endsWith(feeEnding), "超过计提基准只提取一档20%，不写三段标准");
 const announcedFee = composeElements(extractCore("业绩报酬\n业绩报酬计提基准以管理人公告为准。"), { channel: "house" }).find(row => row[0] === "业绩报酬")[1];
 check(announcedFee.includes("1）当R≤R1时，本集合计划不提取业绩报酬；") && !announcedFee.includes("业绩报酬计提基准以管理人公告为准") && announcedFee.endsWith(feeEnding), "只有公告基准时，不再写以管理人公告为准，结尾仍是计提标准以公告为准这段");
+
+const cyclePerfBlock = [
+  'R为每个运作周期的年化收益率；',
+  'A为业绩报酬计提日的计提业绩报酬前的单位累计净值；',
+  'C 为上一个业绩报酬计提日的单位累计净值；',
+  'C’为上一个业绩报酬计提日的单位净值；',
+  'D表示上一业绩报酬计提日到本次业绩报酬计提日的间隔天数；',
+  'E=业绩报酬；',
+  'R’为每个运作周期的业绩报酬计提基准；',
+  'K=业绩报酬计提日集合计划总份额',
+  '年化收益率R=(A —C)/C’×365 /D×100%；',
+  '业绩报酬计提日为每个运作周期的开放日或集合计划清算日。',
+  '业绩报酬计提标准为：',
+  '当R> R’时，对超过R’的收益部分提取60%的业绩报酬，即E=（R- R’）×60%×C’×K×（D÷365）',
+].join('\n');
+const cycleContract = [
+  '集合计划的基本情况',
+  '名称：测试周期产品集合资产管理计划',
+  '类型：固定收益类集合资产管理计划',
+  '存续期限',
+  '本集合计划存续期限为自成立之日起满6年（可展期）。',
+  '开放期',
+  '每个开放期开放1个交易日。',
+  '风险评级评价为中低风险',
+  '管理费率：详见费用部分。',
+  '四、管理人提取业绩报酬',
+  '管理人对每个运作周期的收益超过业绩报酬计提基准的部分提取60%作为管理人业绩报酬。',
+  cyclePerfBlock,
+  '本集合计划业绩报酬计提频率不超过每六个月一次。',
+  '本集合计划的年固定管理费率为0.6%。',
+  '本集合计划的年托管费率为0.03%。',
+  '本集合计划参与费率为0%。',
+  '退出费率：0%。',
+].join('\n');
+const cycleRows = Object.fromEntries(composeElements(extractCore(cycleContract), { channel: 'house' }));
+check(cycleRows['存续期'] === '本集合计划存续期限为自成立之日起满6年（可展期）。', '存续期识别「满N年（可展期）」');
+check(cycleRows['产品费率'] === '固定管理费率：0.6%/年；托管费率：0.03%/年', '基本情况未写费率时从费用章节抽出管理费托管费');
+check(cycleRows['参与/退出费率'] === '0%', '基本情况未写参与退出费时从费用章节抽出');
+check(cycleRows['业绩报酬'] === cyclePerfBlock, '运作周期业绩报酬整段原文复制，不改写');
+check(!cycleRows['业绩报酬'].includes('1）当R≤R1时'), '运作周期业绩报酬不套三段标准');
+
+const plainEnds = composeElements(extractCore([
+  '集合计划的基本情况',
+  '名称：测试两端产品集合资产管理计划',
+  '类型：固定收益类集合资产管理计划',
+  '存续期限',
+  '本集合计划存续期限为自成立之日起满3年（可展期）。',
+  '开放期：每月开放。',
+  '管理费率：0.7%。',
+  '风险评级评价为中风险（R3）',
+  '5、业绩报酬',
+  '具体详见本合同第21部分集合计划的费用、业绩报酬。',
+  '业绩报酬的计提方法：',
+  'R≤R’',
+  '0',
+  'R＞R’',
+  '60%',
+  'E=K×(R-R’)×60%×T/365',
+].join('\n')), { channel: 'house' }).find(row => row[0] === '业绩报酬')[1];
+check(plainEnds.includes("当R≤R'时") && plainEnds.includes("当R＞R'时") && plainEnds.includes('提取60%') && plainEnds.endsWith(feeEnding), '两端超额计提保持两端结构');
+check(!plainEnds.includes('1）当R≤R1时') && !plainEnds.includes('R1＜R≤R2'), '两端条款不被拆成三段标准');
+check(Object.fromEntries(composeElements(extractCore('集合计划的基本情况\n名称：年华测试集合资产管理计划\n类型：固定收益类\n存续期限\n本集合计划存续期限为自成立之日起满3年（可展期）。\n开放期：每月开放。\n管理费率：0.7%。\n风险评级评价为中风险（R3）'), { channel: 'house' }))['存续期'] === '本集合计划存续期限为自成立之日起满3年（可展期）。', '满3年存续期写全句');
+
 const codeLine = planProductCodeEdits([
   { id: 'c', part: 'word/document.xml', text: '产品代码：953794' },
   { id: 'n', part: 'word/document.xml', text: '产品代码写在正文说明里，不单独成行。' },
