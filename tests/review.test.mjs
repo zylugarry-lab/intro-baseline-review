@@ -8,7 +8,7 @@ import { downloadName, readDocxParagraphs, reviewOnePager } from '../src/review.
 import { textDiff } from '../src/diff.js';
 import { applyParagraphEdits } from '../src/revise.js';
 import { collectParagraphs, parseXml, visibleText } from '../src/xml.js';
-import { planRiskEdits, parseRiskStatement } from '../src/risk.js';
+import { applySalesRating, formatHouseRiskStatement, planRiskEdits, parseRiskStatement } from '../src/risk.js';
 import { composeElements, contractManagerNames, extractCore } from '../src/elements.js';
 import { planCoverNameEdits, planElementEdits, planProductCodeEdits } from '../src/element-review.js';
 import { planManagerEdits } from '../src/managers.js';
@@ -118,13 +118,29 @@ const editedCompany = await reviewOnePager({
 });
 check(!editedCompany.companyLabels.includes('股东介绍'), '网页上改过的公司介绍会用于比对');
 
+const differentExpected = '管理人对于本集合计划的风险等级评定为R2（中低风险），销售机构对本集合计划的风险等级评定以销售机构发布为准该产品销售机构风险评级为R3（中风险），适合向合格投资者中的专业投资者和风险承受能力评估结果为C3-C5的普通投资者销售。销售机构对本集合计划的风险等级评定以销售机构发布为准。';
+const sameExpected = '管理人对于本集合计划的风险等级评定为R3（中风险），适合向合格投资者中的专业投资者和风险承受能力评估结果为C3-C5的普通投资者销售，销售机构对本集合计划的风险等级评定以销售机构发布为准。';
+check(formatHouseRiskStatement({ code: 'R2', word: '中低风险', salesCode: 'R3' }) === differentExpected, '评级不同时用固定不同句式，C 档对齐销售侧');
+check(formatHouseRiskStatement({ code: 'R3', word: '中风险', salesCode: 'R3' }) === sameExpected, '评级相同时用固定相同句式且不重复写销售评级');
+check(formatHouseRiskStatement({ code: 'R4', word: '中高风险', salesCode: 'R5' }).includes('评定为R4（中高风险）')
+  && formatHouseRiskStatement({ code: 'R4', word: '中高风险', salesCode: 'R5' }).includes('该产品销售机构风险评级为R5（高风险）')
+  && formatHouseRiskStatement({ code: 'R4', word: '中高风险', salesCode: 'R5' }).includes('C5-C5'), '不同句式沿用映射表，不写死 R2/R3');
+
 const riskCell = composeElements(
   { risk: { code: 'R2', word: '中低风险' }, name: '测试产品', performance: { mode: 'none' } },
   { channel: 'house', salesCode: 'R3', code: '' },
 ).find(row => row[0] === '产品风险等级')[1];
-check(riskCell.includes('评定为R2（中低风险）') && riskCell.includes('该产品销售机构风险评级为R3（中风险）'), '要素表风险话术带上销售机构评级');
+check(riskCell === differentExpected, '要素表风险话术在评级不同时用新句式');
 const parsedRisk = parseRiskStatement(riskCell);
 check(parsedRisk.code === 'R2' && parsedRisk.salesCode === 'R3', '从要素话术里分出管理人等级和销售机构等级');
+
+const sameCell = composeElements(
+  { risk: { code: 'R3', word: '中风险' }, name: '测试产品', performance: { mode: 'none' } },
+  { channel: 'house', salesCode: 'R3', code: '' },
+).find(row => row[0] === '产品风险等级')[1];
+check(sameCell === sameExpected, '要素表风险话术在评级相同时用新句式');
+check(applySalesRating(sameExpected, 'R2') === formatHouseRiskStatement({ code: 'R3', word: '中风险', salesCode: 'R2' }), '手改销售评级时按同/不同重写整句');
+check(applySalesRating(differentExpected, 'R2') === formatHouseRiskStatement({ code: 'R2', word: '中低风险', salesCode: 'R2' }), '销售评级改回与管理人相同时回到相同句式');
 
 const bottom = '5、管理人对于本集合计划的风险等级评定为R3（中风险），适合合格投资者中的专业投资者以及风险承受能力为C3-C5的普通投资者，产品风险等级以销售机构为准。';
 const top = 'R2 (中低风险)，销售机构对于本集合计划的风险等级评定以销售机构发布为准。该产品销售机构风险评级为 R4(中高风险)。';
@@ -138,7 +154,7 @@ check(riskEdits.length === 2, '只改两处风险等级表述');
 const topAfter = riskEdits.find(edit => edit.before.startsWith('R2')).after;
 const bottomAfter = riskEdits.find(edit => edit.before.startsWith('5、')).after;
 check(topAfter.includes('R2(中低风险)') && topAfter.includes('R3(中风险)') && !topAfter.includes('R4'), '要素格里的销售机构评级改成 R3');
-check(bottomAfter.includes('评定为R2（中低风险）') && bottomAfter.includes('C2-C5') && bottomAfter.includes('该产品销售机构风险评级为R3（中风险）'), '底部风险揭示跟着要素改等级和销售机构评级');
+check(bottomAfter === `5、${differentExpected}`, '底部风险揭示整句换成要素表不同评级句式');
 check(planRiskEdits([{ id: 'word/document.xml:1', part: 'word/document.xml', text: bottomAfter }], riskCell).edits.length === 0, '已经一致时不再改');
 
 const ccbRisk = composeElements(
@@ -154,7 +170,14 @@ const split = planRiskEdits([
   { id: 'word/document.xml:0', part: 'word/document.xml', text: '管理人对于本集合计划的风险等级评定为R2（中低风险），适合向合格投资者中的专业投资者和风险承受能力评估结果为C2-C5的普通' },
   { id: 'word/document.xml:1', part: 'word/document.xml', text: '投资者销售，销售机构对本集合计划的风险等级评定以销售机构发布为准。' },
 ], riskCell).edits;
-check(split.some(edit => edit.before.startsWith('投资者') && edit.after.includes('该产品销售机构风险评级为R3')), '断行的后半句补上销售机构评级');
+check(split.some(edit => edit.before.startsWith('管理人') && edit.after === differentExpected), '断行的前半句整句换成不同评级句式');
+check(split.some(edit => edit.deleteParagraphId === 'word/document.xml:1'), '断行的后半句并入整句后删除');
+
+const sameBottom = '5、管理人对于本集合计划的风险等级评定为R2（中低风险），适合向合格投资者中的专业投资者和风险承受能力评估结果为C2-C5的普通投资者销售，销售机构对本集合计划的风险等级评定以销售机构发布为准。该产品销售机构风险评级为R4（中高风险）。';
+const sameRewrite = planRiskEdits([
+  { id: 'word/document.xml:0', part: 'word/document.xml', text: sameBottom },
+], sameCell).edits;
+check(sameRewrite[0]?.after === `5、${sameExpected}`, '底部风险揭示在评级相同时整句换成相同句式');
 
 const riskRun = await reviewOnePager({
   bytes: read(onePagers[2]), fileName: onePagers[2], variant: 'general', records: managers.records, asOf: AS_OF,
