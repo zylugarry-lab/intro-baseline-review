@@ -1,3 +1,5 @@
+import { formatHouseRiskStatement } from "./risk.js?v=42";
+
 const MANAGER = "上海国泰海通证券资产管理有限公司";
 const RISK_WORD = { R1: "低风险", R2: "中低风险", R3: "中风险", R4: "中高风险", R5: "高风险" };
 const CCB_TYPE = { C1: "谨慎型", C2: "稳健型", C3: "平衡型", C4: "进取型", C5: "激进型" };
@@ -132,20 +134,16 @@ function riskText(core, channel, salesCode) {
   const word = core.risk?.word || (code ? RISK_WORD[code] : "");
   if (!code && !word) return "";
   const n = code ? Number(code.slice(1)) : 0;
-  let sentence = "";
   if (channel === "ccb") {
     const from = n || 1;
     const list = [];
     for (let i = from; i <= 5; i++) list.push(`C${i}（${CCB_TYPE["C" + i]}）`);
     const head = code ? `${word}（${code}）` : word;
-    sentence = `管理人对于本集合计划的风险等级评定为${head}，适合合格投资者中的专业投资者以及风险承受能力为${list.join("、")}的普通投资者（代销机构对于本集合计划的风险等级评定以代销机构发布为准）。`;
-  } else if (!code) {
-    sentence = `管理人对于本集合计划的风险等级评定为${word}。销售机构对本集合计划的风险等级评定以销售机构发布为准。`;
-  } else {
-    sentence = `管理人对于本集合计划的风险等级评定为${code}（${word}），适合向合格投资者中的专业投资者和风险承受能力评估结果为C${n}-C5的普通投资者销售，销售机构对本集合计划的风险等级评定以销售机构发布为准。`;
+    let sentence = `管理人对于本集合计划的风险等级评定为${head}，适合合格投资者中的专业投资者以及风险承受能力为${list.join("、")}的普通投资者（代销机构对于本集合计划的风险等级评定以代销机构发布为准）。`;
+    if (!salesCode || !RISK_WORD[salesCode]) return sentence;
+    return `${sentence.replace(/。\s*$/, "")}该产品销售机构风险评级为${salesCode}（${RISK_WORD[salesCode]}）。`;
   }
-  if (!salesCode || !RISK_WORD[salesCode]) return sentence;
-  return `${sentence.replace(/。\s*$/, "")}该产品销售机构风险评级为${salesCode}（${RISK_WORD[salesCode]}）。`;
+  return formatHouseRiskStatement({ code, word, salesCode });
 }
 
 function clean(raw) {

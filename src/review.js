@@ -2,7 +2,7 @@ import { planCompanyEdits } from './company.js';
 import { planCoverNameEdits, planElementEdits, planProductCodeEdits, productCodeOf } from './element-review.js?v=32';
 import { planLockEdits } from './lock.js';
 import { planManagerEdits } from './managers.js';
-import { planRiskEdits } from './risk.js';
+import { planRiskEdits } from './risk.js?v=42';
 import { applyParagraphEdits, deleteParagraph, insertParagraphAfter, maxRevisionId } from './revise.js?v=34';
 import { collectParagraphs, parseXml, serializeXml, NS } from './xml.js';
 import { wordKind } from './word.js';

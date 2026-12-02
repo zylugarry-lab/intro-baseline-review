@@ -35,6 +35,25 @@ export function parseRiskStatement(text) {
   };
 }
 
+/** House-channel risk disclosure: same vs different sales rating templates. C range follows sales side when distinct. */
+export function formatHouseRiskStatement({ code = '', word = '', salesCode = '' } = {}) {
+  const managedCode = code || (word ? CODE_OF[word] || '' : '');
+  const managedWord = word || (managedCode ? RISK_WORD[managedCode] || '' : '');
+  if (!managedCode && !managedWord) return '';
+  if (!managedCode) {
+    return `管理人对于本集合计划的风险等级评定为${managedWord}。销售机构对本集合计划的风险等级评定以销售机构发布为准。`;
+  }
+  const salesWord = salesCode && RISK_WORD[salesCode] ? RISK_WORD[salesCode] : '';
+  const distinctSales = Boolean(salesCode && salesWord && salesCode !== managedCode);
+  const suitCode = distinctSales ? salesCode : managedCode;
+  const suitLevel = Number(suitCode.slice(1));
+  const cRange = suitLevel ? `C${suitLevel}-C5` : '';
+  if (distinctSales) {
+    return `管理人对于本集合计划的风险等级评定为${managedCode}（${managedWord}），销售机构对本集合计划的风险等级评定以销售机构发布为准该产品销售机构风险评级为${salesCode}（${salesWord}），适合向合格投资者中的专业投资者和风险承受能力评估结果为${cRange}的普通投资者销售。销售机构对本集合计划的风险等级评定以销售机构发布为准。`;
+  }
+  return `管理人对于本集合计划的风险等级评定为${managedCode}（${managedWord}），适合向合格投资者中的专业投资者和风险承受能力评估结果为${cRange}的普通投资者销售，销售机构对本集合计划的风险等级评定以销售机构发布为准。`;
+}
+
 export function planRiskEdits(paragraphs, riskText, skipIds = null) {
   const canonical = String(riskText || '').trim();
   if (!canonical) return { edits: [], warnings: [] };
@@ -56,6 +75,13 @@ export function planRiskEdits(paragraphs, riskText, skipIds = null) {
     if (!isRiskStatement(trimmed)) continue;
     seen = true;
     const tail = rows[index + 1] && isRiskTail(rows[index + 1].text) ? rows[index + 1] : null;
+    if (isHouseManagedRisk(trimmed)) {
+      pushReplacement(edits, paragraph, rewriteHouseManaged(trimmed, risk));
+      if (tail && !skipIds?.has(tail.id)) {
+        edits.push({ deleteParagraphId: tail.id, label: '风险揭示', source: 'risk' });
+      }
+      continue;
+    }
     const salesInMain = /销售机构风险评级为/.test(trimmed);
     pushReplacement(edits, paragraph, rewriteRisk(trimmed, risk, { includeSales: !tail || salesInMain }));
     if (tail && !salesInMain) pushReplacement(edits, tail, rewriteTail(tail.text.trim(), risk));
@@ -75,6 +101,16 @@ function pushReplacement(edits, paragraph, after) {
     label: '风险揭示',
     source: 'risk',
   });
+}
+
+function rewriteHouseManaged(text, risk) {
+  const prefix = text.match(/^(\d+[、.．]\s*)/)?.[1] || '';
+  const body = formatHouseRiskStatement({
+    code: risk.code,
+    word: risk.word,
+    salesCode: risk.salesCode,
+  });
+  return body ? `${prefix}${body}` : text;
 }
 
 function rewriteRisk(text, risk, { includeSales }) {
@@ -104,9 +140,15 @@ function replaceLead(text, risk) {
   ));
 }
 
+function suitabilityCode(risk) {
+  if (risk.salesCode && RISK_WORD[risk.salesCode]) return risk.salesCode;
+  return risk.code || '';
+}
+
 function replaceSuitability(text, risk) {
-  if (!risk.code) return text;
-  const level = Number(risk.code.slice(1));
+  const code = suitabilityCode(risk);
+  if (!code) return text;
+  const level = Number(code.slice(1));
   if (!level) return text;
   let next = text.replace(/C[1-5]\s*[-–~到至]\s*C5/g, `C${level}-C5`);
   next = next.replace(new RegExp(`C[1-5]\\s*[（(][^）)]+[）)](?:\\s*[、,，]\\s*C[1-5]\\s*[（(][^）)]+[）)])+`, 'g'), list => {
@@ -147,10 +189,19 @@ function upsertSales(text, risk) {
 
 export function applySalesRating(text, salesCode) {
   const risk = parseRiskStatement(text);
+  const nextSales = salesCode || '';
+  if (risk.code && isHouseManagedRisk(text)) {
+    const prefix = text.match(/^(\d+[、.．]\s*)/)?.[1] || '';
+    return `${prefix}${formatHouseRiskStatement({
+      code: risk.code,
+      word: risk.word,
+      salesCode: nextSales,
+    })}`;
+  }
   return upsertSales(text, {
     ...risk,
-    salesCode: salesCode || '',
-    salesWord: salesCode ? (RISK_WORD[salesCode] || '') : '',
+    salesCode: nextSales,
+    salesWord: nextSales ? (RISK_WORD[nextSales] || '') : '',
   });
 }
 
@@ -160,6 +211,13 @@ function formatPair(sample, risk) {
   const close = open === '(' ? ')' : '）';
   if (codeFirst) return `${risk.code}${open}${risk.word}${close}`;
   return `${risk.word}${open}${risk.code}${close}`;
+}
+
+function isHouseManagedRisk(text) {
+  if (!/风险等级评定为/.test(text)) return false;
+  if (/代销机构/.test(text)) return false;
+  if (/C[1-5]\s*[（(](?:谨慎|稳健|平衡|进取|激进)型[）)]/.test(text)) return false;
+  return true;
 }
 
 function isRiskStatement(text) {
