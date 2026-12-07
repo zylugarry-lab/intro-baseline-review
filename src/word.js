@@ -5,7 +5,9 @@ export function wordKind(bytes) {
 }
 
 export function binaryDocText(bytes) {
-  const text = new TextDecoder('utf-16le').decode(bytes).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '\n');
+  const text = new TextDecoder('utf-16le').decode(bytes)
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '\n');
   if (!/基本情况|集合资产管理计划|资产管理计划/.test(text)) {
     throw new Error('这份旧版 DOC 没能读出正文。请在 Word 中另存为 DOCX 后再上传。');
   }

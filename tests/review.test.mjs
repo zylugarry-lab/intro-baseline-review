@@ -422,6 +422,109 @@ check(plainEnds.includes("当R≤R'时") && plainEnds.includes("当R＞R'时") &
 check(!plainEnds.includes('1）当R≤R1时') && !plainEnds.includes('R1＜R≤R2'), '两端条款不被拆成三段标准');
 check(Object.fromEntries(composeElements(extractCore('集合计划的基本情况\n名称：年华测试集合资产管理计划\n类型：固定收益类\n存续期限\n本集合计划存续期限为自成立之日起满3年（可展期）。\n开放期：每月开放。\n管理费率：0.7%。\n风险评级评价为中风险（R3）'), { channel: 'house' }))['存续期'] === '本集合计划存续期限为自成立之日起满3年（可展期）。', '满3年存续期写全句');
 
+const ELEMENT_LABELS = ['产品名称', '管理人', '投资经理', '托管人', '产品类型', '投资范围', '投资比例', '投资策略', '存续期', '开放期', '参与/退出费率', '首参金额', '产品费率', '业绩报酬', '产品风险等级'];
+function assertElementsFilled(rows, label) {
+  const map = Object.fromEntries(rows);
+  const empty = ELEMENT_LABELS.filter(key => !String(map[key] || '').trim() || /—%/.test(String(map[key] || '')));
+  check(empty.length === 0, `${label} 15 项全非空（缺：${empty.join('、') || '无'}）`);
+  return map;
+}
+
+for (const fixture of ['guotai-12m122.txt', 'guotai-75.txt']) {
+  const fixturePath = new URL(`./fixtures/${fixture}`, import.meta.url);
+  const text = readFileSync(fixturePath, 'utf8');
+  const core = extractCore(text);
+  const rows = composeElements(core, { channel: 'house' });
+  const map = assertElementsFilled(rows, `夹具 ${fixture}`);
+  if (fixture.includes('12m122')) {
+    check(map['存续期'].includes('满3年'), '12M122 夹具存续期含满3年');
+    check(map['产品费率'].includes('0.7%') && map['产品费率'].includes('0.05%'), '12M122 夹具产品费率');
+    check(map['业绩报酬'].includes("当R≤R'") && !map['业绩报酬'].includes('1）当R≤R1时'), '12M122 夹具两端业绩报酬');
+  } else {
+    check(map['存续期'].includes('满6年'), '75 夹具存续期含满6年');
+    check(map['产品费率'].includes('0.6%') && map['产品费率'].includes('0.03%'), '75 夹具费用章回退产品费率');
+    check(map['业绩报酬'].startsWith('R为每个运作周期'), '75 夹具运作周期业绩报酬原文');
+  }
+}
+
+const custodyBeforeMgmt = composeElements(extractCore([
+  '管理人：上海国泰君安证券资产管理有限公司',
+  '托管人：中国工商银行股份有限公司上海市分行',
+  '集合计划的基本情况',
+  '名称：托管费在前测试集合资产管理计划',
+  '类型：固定收益类集合资产管理计划',
+  '存续期限：本集合计划存续期限为自成立之日起满6年（可展期）。',
+  '2、开放期：每个开放期开放1个交易日。',
+  '五、目标规模',
+  '单个客户首次参与金额（不含参与费）不低于100万元，追加参与的最低金额为人民币1万元。',
+  '风险评级评价为中低风险',
+  '管理费率：详见费用部分。',
+  '托管人的托管费',
+  '本集合计划的年托管费率为0.03%。',
+  '管理人的固定管理费',
+  '本集合计划的年固定管理费率为0.6%。',
+  '本集合计划参与费率为0%。',
+  '退出费率：0%。',
+  '主要投资方向',
+  '本计划主要投资于国内依法发行的固定收益类金融工具。',
+  '投资比例',
+  '（1）固定收益类资产：占计划资产总值的80%（含）—100%。',
+  '产品风险等级',
+  '投资管理的方法和标准',
+  '1、资产配置策略',
+  '2、固定收益投资策略',
+  '投资经理：',
+  '何小溪：固定收益投资经验。',
+  '陆鹏飞：固定收益投资经验。',
+  '投资经理的变更',
+  '管理人可根据业务需要变更投资经理。',
+].join('\n')), { channel: 'house' });
+assertElementsFilled(custodyBeforeMgmt, '托管费在管理费前的费用章');
+check(custodyBeforeMgmt.find(row => row[0] === '产品费率')[1] === '固定管理费率：0.6%/年；托管费率：0.03%/年', '费用章托管费在前仍抽齐管理费托管费');
+check(custodyBeforeMgmt.find(row => row[0] === '投资经理')[1] === '何小溪、陆鹏飞', '投资经理名单不被后续当事人行干扰');
+
+const sparse = extractCore('集合计划的基本情况\n名称：空字段提示测试集合资产管理计划\n类型：固定收益类\n开放期：每月开放。\n风险评级评价为中风险（R3）');
+check(sparse.notes.some(note => note.includes('存续期')), '缺存续期时 notes 提示');
+check(sparse.notes.some(note => note.includes('产品费率') || note.includes('管理费')), '缺费率时 notes 提示');
+check(sparse.notes.some(note => /仍为空|手补/.test(note)), '空字段有手补提示，不静默留空');
+
+const tocNoise = extractCore([
+  '集合计划的基本情况',
+  ' PAGEREF _Toc11851 \\h',
+  '20',
+  ' HYPERLINK \\l _Toc18254',
+  '第 6 部分 资产管理计划的募集',
+  '集合计划的基本情况',
+  '一、名称：目录噪声测试集合资产管理计划。',
+  '二、类型：固定收益类集合资产管理计划。',
+  '2、开放期：每个开放期开放1个交易日。',
+  '六、存续期限',
+  '本集合计划存续期限为自成立之日起满3年（可展期）。',
+  '风险评级评价为中风险（R3）',
+  '本集合计划的年固定管理费率为0.7%。',
+  '本集合计划的年托管费率为0.05%。',
+  '参与费率：0%。',
+  '退出费率：0%。',
+].join('\n'));
+check(tocNoise.name.includes('目录噪声测试'), 'TOC 噪声后仍定位真实基本情况');
+check(tocNoise.duration.includes('满3年'), 'TOC 噪声不挡存续期');
+
+const uploadRoot = '/cursor/stores/bc-b08ad689-1d87-4845-ade2-9de5031d077a/uploads';
+const uploadSamples = [
+  '4-国泰君安君享年华定开债12M122号集合资产管理计划管理合同-清洁稿.doc',
+  '4-国泰君安君享年华定开债75号集合资产管理计划管理合同+清洁稿 (1).doc',
+  '4-国泰君安君享年华定开债75号集合资产管理计划管理合同+清洁稿 (1)(1).doc',
+];
+let uploadChecked = 0;
+for (const name of uploadSamples) {
+  const full = `${uploadRoot}/${name}`;
+  if (!existsSync(full)) continue;
+  uploadChecked += 1;
+  const rows = composeElements(extractCore(binaryDocText(new Uint8Array(readFileSync(full)))), { channel: 'house' });
+  assertElementsFilled(rows, `样例 ${name}`);
+}
+if (uploadChecked) check(uploadChecked === uploadSamples.length, `上传样例 .doc 全覆盖（${uploadChecked}/${uploadSamples.length}）`);
+
 const codeLine = planProductCodeEdits([
   { id: 'c', part: 'word/document.xml', text: '产品代码：953794' },
   { id: 'n', part: 'word/document.xml', text: '产品代码写在正文说明里，不单独成行。' },
