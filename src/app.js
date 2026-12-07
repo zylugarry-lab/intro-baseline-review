@@ -1,9 +1,9 @@
 import { companySections, selectVariant, COMPANY_LABELS } from './company.js?v=37';
-import { composeElements, extractCore } from './elements.js?v=43';
+import { composeElements, extractCore } from './elements.js?v=44';
 import { buildElementWorkbook, buildManagerWorkbook, parseManagerWorkbook } from './excel.js';
 import { downloadName, readDocxParagraphs, reviewOnePager } from './review.js?v=34';
 import { applySalesRating } from './risk.js';
-import { binaryDocText, wordKind } from './word.js';
+import { binaryDocText, wordKind } from './word.js?v=2';
 import { readStored, removeStored, writeStored } from './store.js';
 import { refreshBiography, shanghaiToday } from './years.js';
 import { buildPoster, posterFileName } from './poster.js?v=33';

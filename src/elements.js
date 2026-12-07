@@ -6,28 +6,58 @@ export function extractCore(raw) {
   const text = clean(raw);
   const basic = sliceBasic(text) || text;
   const name = fieldName(basic, text);
-  const type = fieldType(basic);
+  const type = fieldType(basic) || fieldType(text);
   const manager = fieldManager(text);
   const managers = contractManagerNames(text);
   const custodian = fieldCustodian(text);
   const scope = compact(investmentBlock(basic, /主要投资方向|投资方向[：:]/, /投资比例/)
-    || investmentBlock(basic, /(?:^|\n)\s*(?:[（(]?[0-9一二三四五六七八九十]+[）).、．]\s*)?投资范围[：:]?/, /投资比例/));
-  const ratio = compact(investmentBlock(basic, /投资比例/, /产品风险等级|风险评级评价为/));
+    || investmentBlock(basic, /(?:^|\n)\s*(?:[（(]?[0-9一二三四五六七八九十]+[）).、．]\s*)?投资范围[：:]?/, /投资比例/)
+    || investmentBlock(text, /(?:^|\n)\s*(?:[（(]?[0-9一二三四五六七八九十]+[）).、．]\s*)?投资范围[：:]?/, /投资比例|投资限制/));
+  const ratio = compact(investmentBlock(basic, /投资比例/, /产品风险等级|风险评级评价为/)
+    || investmentBlock(text, /(?:^|\n)\s*(?:[（(]?[0-9一二三四五六七八九十]+[）).、．]\s*)?投资比例[：:]?/, /产品风险等级|风险评级评价为|投资限制|投资策略/));
   const strategy = fieldStrategy(text);
-  const duration = fieldDuration(basic);
-  const opening = fieldOpening(basic);
+  const duration = fieldDuration(basic) || fieldDuration(text);
+  const opening = fieldOpening(basic) || fieldOpening(text);
   const lock = fieldLock(text);
   const fees = fieldFees(basic, text);
   const amounts = fieldAmounts(text);
   const performance = fieldPerformance(basic, text);
   const risk = fieldRisk(basic);
+  if (!risk.code && !risk.word) Object.assign(risk, fieldRisk(text));
+  const core = { name, type, manager, managers, custodian, scope, ratio, strategy, duration, opening, lock, ...fees, ...amounts, performance, risk };
+  const notes = collectExtractNotes(core, basic);
+  return { ...core, notes };
+}
+
+/** Field-level hints when a composed element row would stay empty or incomplete. */
+export function collectExtractNotes(core, basic = "") {
   const notes = [];
-  if (!name) notes.push("未识别产品名称，请在要素表中手改。");
-  if (!scope) notes.push("未识别投资范围，请对照合同「投资范围」或「主要投资方向」手补。");
-  if (!managers.length) notes.push("未识别合同里的投资经理，一页通的经理名单不会按合同增减。");
-  if (performance.mode === "announce") notes.push("合同只写业绩报酬计提基准、未给具体数字，需在下方手填。");
-  if (risk.code && !basic.includes(risk.code) && /中低风险|低风险|中风险|中高风险|高风险/.test(basic)) notes.push("合同未写 R 代号，已按风险用语对应。");
-  return { name, type, manager, managers, custodian, scope, ratio, strategy, duration, opening, lock, ...fees, ...amounts, performance, risk, notes };
+  if (!core.name) notes.push("未识别产品名称，请在要素表中手改。");
+  if (!core.type) notes.push("未识别产品类型，请对照合同「类型／类别」手补。");
+  if (!core.custodian) notes.push("未识别托管人，请对照合同封面或当事人信息手补。");
+  if (!core.scope) notes.push("未识别投资范围，请对照合同「投资范围」或「主要投资方向」手补。");
+  if (!core.ratio) notes.push("未识别投资比例，请对照合同「投资比例」手补。");
+  if (!core.strategy) notes.push("未识别投资策略，请对照合同「投资管理的方法和标准」手补。");
+  if (!core.duration) notes.push("未识别存续期，请对照合同「存续期限」手补（含「满N年」写法）。");
+  if (!core.opening) notes.push("未识别开放期，请对照合同「开放期／运作方式」手补。");
+  if (!core.managers?.length) notes.push("未识别合同里的投资经理，一页通的经理名单不会按合同增减。");
+  if (!core.participateRate && !core.exitRate) notes.push("未识别参与/退出费率，请对照基本情况或费用章手补。");
+  if (!core.firstWan && !core.extraWan) notes.push("未识别首参金额，请对照合同「首次参与／认购金额」手补。");
+  if (!core.managementFee && !core.custodyFee) notes.push("未识别产品费率，请对照费用章「年固定管理费率／年托管费率」手补。");
+  else if (!core.managementFee) notes.push("未识别管理费率，产品费率不完整，请对照费用章手补。");
+  else if (!core.custodyFee) notes.push("未识别托管费率，产品费率不完整，请对照费用章手补。");
+  if (!core.risk?.code && !core.risk?.word) notes.push("未识别产品风险等级，请对照合同「风险评级」手补。");
+  if (core.performance?.mode === "announce") notes.push("合同只写业绩报酬计提基准、未给具体数字，需在下方手填。");
+  if (core.risk?.code && basic && !basic.includes(core.risk.code) && /中低风险|低风险|中风险|中高风险|高风险/.test(basic)) {
+    notes.push("合同未写 R 代号，已按风险用语对应。");
+  }
+  const preview = composeElements(core, { channel: "house", code: "", salesCode: "" });
+  for (const [label, value] of preview) {
+    if (String(value || "").trim()) continue;
+    const tip = `「${label}」仍为空，请对照合同手补，勿静默留空。`;
+    if (!notes.includes(tip)) notes.push(tip);
+  }
+  return notes;
 }
 
 export function composeElements(core, manual) {
@@ -159,6 +189,11 @@ function clean(raw) {
     .replace(/\u0000/g, "")
     .replace(/\r\n?/g, "\n")
     .replace(/[\u0001-\u0008\u000b\u000c\u000e-\u001f]/g, "")
+    // .doc field / TOC noise that otherwise pollutes anchors
+    .replace(/HYPERLINK\s+\\l\s+_Toc\d+/g, "\n")
+    .replace(/PAGEREF\s+_Toc\d+[^\\\n]*/g, "\n")
+    .replace(/TOC\s+\\o[^\\\n]*/g, "\n")
+    .replace(/=\s*\d+\s*\\\*\s*GB3\s*\\\*\s*MERGEFORMAT/g, "")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n");
 }
@@ -172,7 +207,13 @@ function sliceBasic(text) {
       const at = text.indexOf(mark, from);
       if (at < 0) break;
       const chunk = text.slice(at, at + 12000);
-      if (/名称|类别|类型/.test(chunk.slice(0, 500)) && /存续|开放期|管理费率|风险/.test(chunk)) {
+      const head = chunk.slice(0, 500);
+      // Skip TOC / directory hits: they lack a real 名称： line and are full of field codes.
+      if (/PAGEREF|HYPERLINK|_Toc/.test(head) && !/名称[：:]/.test(head)) {
+        from = at + mark.length;
+        continue;
+      }
+      if (/名称|类别|类型/.test(head) && /存续|开放期|管理费率|风险/.test(chunk)) {
         const end = chunk.search(/\n(?:六、资产管理计划的募集|资产管理计划的募集|第\s*6\s*部分)/);
         const body = (end > 200 ? chunk.slice(0, end) : chunk).trim();
         if (body.length > best.length) best = body;
@@ -226,8 +267,17 @@ function fieldManager(text) {
 }
 
 function fieldCustodian(text) {
-  const found = text.match(/(?:集合)?托管人[：:]\s*([^\n]{4,40})/);
-  return found ? found[1].replace(/[。；].*$/, "").trim() : "";
+  const source = String(text || "");
+  for (const mark of source.matchAll(/(?:集合计划)?(?:集合)?托管人[：:]/g)) {
+    const after = source.slice(mark.index + mark[0].length, mark.index + mark[0].length + 120);
+    const name = after.match(/^\s*([^\n]{4,60})/);
+    if (!name) continue;
+    // Skip TOC / field-code lines; keep real cover lines even if 目录 follows on the next line.
+    if (/PAGEREF|HYPERLINK|_Toc|目录/.test(name[1])) continue;
+    const value = name[1].replace(/[。；（(].*$/, "").trim();
+    if (value && !/变更|指定|权利|义务/.test(value)) return value;
+  }
+  return "";
 }
 
 const LABEL_LINE = /^(?:及比例|(?:[（(]?[0-9一二三四五六七八九十]+[）).、．]\s*)?(?:主要)?投资(?:方向|比例|范围)(?:及比例)?(?:（占[^）]*）)?[：:]?|[（(]?[0-9一二三四五六七八九十]+[）).、．]?)$/;
@@ -276,10 +326,12 @@ function fieldOpening(basic) {
   const numbered = basic.search(/(?:^|\n)\s*\d+[、.]\s*开放期[：:]?/);
   if (numbered >= 0) {
     let rest = basic.slice(numbered).replace(/^\s*\d+[、.]\s*开放期[：:]?\s*/, "").trim();
-    const end = rest.search(/\n\s*(?:[三四五六七八九十]{1,3}、|[（(][三四五六七八九十][）)]|•\s*资产管理计划的目标规模|资产管理计划的目标规模|资产管理计划的存续期限|•\s*资产管理计划的存续期限)/);
+    const end = rest.search(/\n\s*(?:[三四五六七八九十]{1,3}、|[（(][三四五六七八九十][）)]|•\s*资产管理计划的目标规模|资产管理计划的目标规模|资产管理计划的存续期限|•\s*资产管理计划的存续期限|五、目标规模)/);
     if (end > 0) rest = rest.slice(0, end);
     return joinParagraphs(rest);
   }
+  const inline = basic.match(/(?:^|\n)\s*开放期[：:]\s*([^\n]{6,})/);
+  if (inline) return joinParagraphs(inline[1]);
   const mode = basic.search(/运作方式/);
   if (mode < 0) return "";
   let rest = basic.slice(mode).replace(/^[^\n]*运作方式[：:]?\s*/, "").trim();
@@ -323,18 +375,46 @@ function compact(text) {
 }
 
 function fieldFees(basic, text = basic) {
-  const sources = basic === text ? [basic] : [basic, text];
+  // 基本情况常写「详见费用章」或干脆不列费率（75 号版式）；费用章里托管费常写在管理费之前。
+  const chapter = sliceFeeChapter(text);
+  const sources = [];
+  for (const source of [basic, chapter, text]) {
+    if (source && !sources.includes(source)) sources.push(source);
+  }
   let participate = "";
   let exit = "";
   let management = "";
   let custody = "";
   for (const source of sources) {
-    if (!participate) participate = participateTiers(source) || bracketTiers(source) || percentNear(source, /(?:存续期)?参与费率|认购\/参与费率/);
+    if (!participate) {
+      participate = participateTiers(source) || bracketTiers(source)
+        || percentNear(source, /(?:存续期)?参与费率|认购\/参与费率/)
+        || percentNear(source, /本集合计划参与费率/);
+    }
     if (!exit) exit = percentNear(source, /退出费率/);
-    if (!management) management = percentNear(source, /年固定管理费率|管理费率/);
-    if (!custody) custody = percentNear(source, /年托管费率|托管费率/);
+    if (!management) management = percentNear(source, /年固定管理费率|本集合计划的年固定管理费率|管理费率/);
+    if (!custody) custody = percentNear(source, /年托管费率|本集合计划的年托管费率|托管费率/);
   }
   return { participateRate: participate, exitRate: exit, managementFee: management, custodyFee: custody };
+}
+
+function sliceFeeChapter(text) {
+  const source = String(text || "");
+  const marks = [
+    /托管人的托管费/,
+    /管理人的固定管理费/,
+    /资产管理计划的费用/,
+    /本集合计划的年托管费率/,
+    /本集合计划的年固定管理费率/,
+  ];
+  for (const mark of marks) {
+    const at = source.search(mark);
+    if (at < 0) continue;
+    const from = Math.max(0, at - 900);
+    const chunk = source.slice(from, from + 4800);
+    if (/\d+(?:\.\d+)?\s*%/.test(chunk) && /(?:管理费|托管费|参与费|退出费)/.test(chunk)) return chunk;
+  }
+  return "";
 }
 
 function participateTiers(basic) {
@@ -366,15 +446,18 @@ function percentNear(text, label) {
 }
 
 function fieldAmounts(text) {
-  const at = text.search(/最低认购金额和支付方式|最低认购金额|首次(?:参与|认购)(?:金额|最低金额)/);
-  const slice = at >= 0 ? text.slice(at, at + 700) : text;
+  const at = text.search(/最低认购金额和支付方式|最低认购金额|首次(?:参与|认购)(?:金额|最低金额)|单个客户首次参与金额|单个委托人首次认购/);
+  const slice = at >= 0 ? text.slice(at, at + 900) : text;
   const firstPatterns = [
     /(?:认购|参与)金额[^。\n]{0,24}?不得低于\s*\[?(\d+(?:\.\d+)?)\]?\s*万元/,
     /首次(?:参与|认购)(?:金额|最低金额)[^。\n]{0,40}?不低于\s*\[?(\d+(?:\.\d+)?)\]?\s*万元/,
+    /单个客户首次参与金额[^。\n]{0,40}?不低于\s*\[?(\d+(?:\.\d+)?)\]?\s*万元/,
+    /首次认购最低金额[^。\n]{0,40}?(?:不低于|为人民币|为)\s*\[?(\d+(?:\.\d+)?)\]?\s*万元/,
   ];
   const extraPatterns = [
     /追加(?:参与|认购)的?最低金额为人民币\s*\[?(\d+(?:\.\d+)?)\]?\s*万元/,
     /追加(?:参与|认购)[^。\n]{0,24}?不低于\s*\[?(\d+(?:\.\d+)?)\]?\s*万元/,
+    /追加认购的最低金额为人民币\s*\[?(\d+(?:\.\d+)?)\]?\s*万元/,
   ];
   const firstHit = pickAmount(slice, text, firstPatterns);
   const first = firstHit.value;
