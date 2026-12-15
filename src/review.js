@@ -2,6 +2,7 @@ import { planCompanyEdits } from './company.js';
 import { planCoverNameEdits, planElementEdits, planProductCodeEdits, productCodeOf } from './element-review.js?v=32';
 import { planLockEdits } from './lock.js';
 import { planManagerEdits } from './managers.js';
+import { planPerformanceEdits } from './performance.js';
 import { planRiskEdits } from './risk.js';
 import { applyParagraphEdits, deleteParagraph, insertParagraphAfter, maxRevisionId } from './revise.js?v=34';
 import { collectParagraphs, parseXml, serializeXml, NS } from './xml.js';
@@ -29,7 +30,7 @@ export async function readDocxParagraphs(bytes) {
   return collectParagraphs(doc, 'word/document.xml');
 }
 
-export async function reviewOnePager({ bytes, fileName, companyBytes, variant, records, asOf, author = '介绍底稿', companyTextById = null, elementRisk = '', elements = null, productCode = '' }) {
+export async function reviewOnePager({ bytes, fileName, companyBytes, variant, records, asOf, author = '介绍底稿', companyTextById = null, elementRisk = '', elements = null, productCode = '', performanceProduct = null }) {
   const kind = wordKind(bytes);
   if (kind === 'doc') throw new Error('这份一页通是旧版 .doc，原文件里写不了修订。请在 Word 中另存为 .docx 后再上传。');
   if (kind !== 'docx') throw new Error('一页通请使用 Word 文件（.doc 或 .docx）。');
@@ -62,8 +63,11 @@ export async function reviewOnePager({ bytes, fileName, companyBytes, variant, r
   }
   const risk = planRiskEdits(paragraphs, elementRisk, skipRisk);
   const lock = planLockEdits(paragraphs, elements, skipRisk);
-  const edits = [...company.edits, ...managers.edits, ...elementPlan.edits, ...cover.edits, ...codeLine.edits, ...risk.edits, ...lock.edits];
-  const warnings = [...company.warnings, ...managers.warnings, ...elementPlan.warnings, ...risk.warnings, ...lock.warnings];
+  const performance = performanceProduct
+    ? planPerformanceEdits(paragraphs, performanceProduct)
+    : { edits: [], warnings: [], preview: null };
+  const edits = [...company.edits, ...managers.edits, ...elementPlan.edits, ...cover.edits, ...codeLine.edits, ...risk.edits, ...lock.edits, ...performance.edits];
+  const warnings = [...company.warnings, ...managers.warnings, ...elementPlan.warnings, ...risk.warnings, ...lock.warnings, ...performance.warnings];
   const byParagraph = new Map();
   const blocked = new Set();
   for (const edit of edits) {
@@ -82,7 +86,11 @@ export async function reviewOnePager({ bytes, fileName, companyBytes, variant, r
   const insertions = edits.filter(edit => edit.insertAfterId && !blocked.has(edit));
   const changed = byParagraph.size + deletions.length + insertions.length > 0;
   if (!changed) {
-    return { fileName, changed: false, bytes, warnings, managers: managers.reviews, companyLabels: [], elementLabels: [], riskUpdated: false, lockUpdated: false, changeCount: 0 };
+    return {
+      fileName, changed: false, bytes, warnings, managers: managers.reviews,
+      companyLabels: [], elementLabels: [], riskUpdated: false, lockUpdated: false,
+      performanceUpdated: false, performancePreview: performance.preview || null, changeCount: 0,
+    };
   }
   let revision = maxRevisionId([...docs.values()]);
   const meta = {
@@ -114,6 +122,7 @@ export async function reviewOnePager({ bytes, fileName, companyBytes, variant, r
   const elementLabels = [...new Set(edits.filter(edit => edit.source === 'element' && !blocked.has(edit)).map(edit => edit.label))];
   const riskUpdated = [...byParagraph.values()].some(list => list.some(edit => edit.source === 'risk'));
   const lockUpdated = [...byParagraph.values()].some(list => list.some(edit => edit.source === 'lock'));
+  const performanceUpdated = [...byParagraph.values()].some(list => list.some(edit => edit.source === 'performance'));
   return {
     fileName,
     changed: true,
@@ -124,6 +133,8 @@ export async function reviewOnePager({ bytes, fileName, companyBytes, variant, r
     elementLabels,
     riskUpdated,
     lockUpdated,
+    performanceUpdated,
+    performancePreview: performance.preview || null,
     changeCount: [...byParagraph.values()].reduce((total, list) => total + list.length, 0) + deletions.length + insertions.length,
   };
 }
