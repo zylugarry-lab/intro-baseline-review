@@ -1,4 +1,4 @@
-import { productsFromMatrix } from './performance.js';
+import { endDateFromFileName, productsFromMatrix } from './performance.js';
 
 const MAX_BYTES = 30 * 1024 * 1024;
 
@@ -8,24 +8,29 @@ function sheetJs() {
   return lib;
 }
 
-function matrixFromWorkbook(workbook) {
+function matrixFromWorkbook(workbook, defaultEndDate = '') {
   const XLSX = sheetJs();
   const warnings = [];
-  for (const name of workbook.SheetNames || []) {
+  const products = [];
+  const sheets = [];
+  for (const [sheetIndex, name] of (workbook.SheetNames || []).entries()) {
     const sheet = workbook.Sheets[name];
     if (!sheet) continue;
     const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: null });
-    const parsed = productsFromMatrix(matrix);
+    const parsed = productsFromMatrix(matrix, { sheet: name, sheetIndex, defaultEndDate });
     if (parsed.products.length) {
-      return {
-        sheet: name,
-        products: parsed.products,
-        warnings: [...warnings, ...parsed.warnings],
-      };
+      products.push(...parsed.products);
+      sheets.push(name);
+    } else {
+      warnings.push(...parsed.warnings.map(item => `${name}：${item}`));
     }
-    warnings.push(...parsed.warnings.map(item => `${name}：${item}`));
   }
-  return { sheet: '', products: [], warnings: warnings.length ? warnings : ['这份 Excel 里没有读到产品风险指标行。'] };
+  return {
+    sheet: sheets.join('、'),
+    sheets,
+    products,
+    warnings: products.length ? warnings : (warnings.length ? warnings : ['这份 Excel 里没有读到产品风险指标行。']),
+  };
 }
 
 export async function parseRiskMetricsWorkbook(bytes, name = '产品风险指标视图.xls') {
@@ -39,12 +44,15 @@ export async function parseRiskMetricsWorkbook(bytes, name = '产品风险指标
   } catch (error) {
     throw new Error(`风险指标 Excel 没能打开：${error.message || '未知错误'}`);
   }
-  const parsed = matrixFromWorkbook(workbook);
+  const defaultEndDate = endDateFromFileName(name);
+  const parsed = matrixFromWorkbook(workbook, defaultEndDate);
   if (!parsed.products.length) throw new Error(parsed.warnings[0] || '这份 Excel 里没有读到产品风险指标行。');
   return {
     name,
     sheet: parsed.sheet,
+    sheets: parsed.sheets,
     products: parsed.products,
+    defaultEndDate,
     warnings: parsed.warnings,
   };
 }

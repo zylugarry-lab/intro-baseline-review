@@ -1,8 +1,15 @@
 import { companySections, selectVariant, COMPANY_LABELS } from './company.js?v=37';
 import { composeElements, extractCore } from './elements.js?v=43';
 import { buildElementWorkbook, buildManagerWorkbook, parseManagerWorkbook } from './excel.js';
-import { buildPerformanceValues, formatPerformanceSentence, matchRiskProduct } from './performance.js';
-import { downloadName, readDocxParagraphs, reviewOnePager } from './review.js?v=35';
+import {
+  buildCcbMetricsValues,
+  buildPerformanceValues,
+  formatCcbSentence,
+  formatPerformanceSentence,
+  matchRiskProduct,
+  metricsQueryFromParagraphs,
+} from './performance.js';
+import { downloadName, readDocxParagraphs, reviewOnePager } from './review.js?v=36';
 import { parseRiskMetricsWorkbook } from './risk-excel.js';
 import { applySalesRating } from './risk.js';
 import { binaryDocText, wordKind } from './word.js';
@@ -36,6 +43,7 @@ const state = {
   riskProducts: [],
   riskProductId: '',
   riskWarnings: [],
+  metricsHint: '',
   contracts: [],
   activeId: null,
   reviewedContractId: null,
@@ -603,8 +611,7 @@ function activateContract(id) {
     state.manual = { code: '', salesCode: '' };
     state.nameTouched = false;
     state.riskTouched = false;
-    autoSelectRiskProduct();
-    renderRiskExcel();
+    autoSelectRiskProduct().then(() => renderRiskExcel());
     return;
   }
   state.activeId = contract.id;
@@ -615,8 +622,7 @@ function activateContract(id) {
   state.manual = contract.manual;
   state.nameTouched = contract.nameTouched;
   state.riskTouched = contract.riskTouched;
-  autoSelectRiskProduct();
-  renderRiskExcel();
+  autoSelectRiskProduct().then(() => renderRiskExcel());
 }
 
 function refreshContract(contract) {
@@ -759,27 +765,52 @@ function addOnePagers(files) {
   }
   state.onePagers.push(...accepted);
   renderOnePagers();
-  autoSelectRiskProduct();
-  renderRiskExcel();
+  autoSelectRiskProduct().then(() => renderRiskExcel());
+}
+
+function shortProductLabel(name) {
+  return String(name || '')
+    .replace(/国泰海通|国泰君安/g, '')
+    .replace(/集合资产管理计划|资产管理计划/g, '')
+    .replace(/[（(].*$/, '')
+    .trim() || name || '（产品简称）';
 }
 
 function performanceQuery() {
+  const parts = [];
+  if (state.metricsHint) parts.push(state.metricsHint);
   const fromElements = elementValue('产品名称');
-  if (fromElements) return fromElements;
+  if (fromElements) parts.push(fromElements);
   const code = activeContract()?.manual.code || '';
-  if (code) return code;
-  return state.onePagers.map(file => file.name).join(' ');
+  if (code) parts.push(code);
+  parts.push(...state.onePagers.map(file => file.name));
+  return parts.join(' ');
 }
 
 function selectedRiskProduct() {
   return state.riskProducts.find(item => item.id === state.riskProductId) || null;
 }
 
-function autoSelectRiskProduct() {
+async function refreshMetricsHint() {
+  state.metricsHint = '';
+  const file = state.onePagers[0];
+  if (!file || !/\.docx?$/i.test(file.name)) return;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (wordKind(bytes) !== 'docx') return;
+    const paragraphs = await readDocxParagraphs(bytes);
+    state.metricsHint = metricsQueryFromParagraphs(paragraphs, '') || '';
+  } catch {
+    state.metricsHint = '';
+  }
+}
+
+async function autoSelectRiskProduct() {
   if (!state.riskProducts.length) {
     state.riskProductId = '';
     return;
   }
+  await refreshMetricsHint();
   const matched = matchRiskProduct(state.riskProducts, performanceQuery());
   if (matched) {
     state.riskProductId = matched.id;
@@ -812,34 +843,50 @@ function renderRiskExcel() {
   }
   select.disabled = !state.riskProducts.length;
   select.innerHTML = state.riskProducts.length
-    ? `<option value="">请选择产品</option>${state.riskProducts.map(item => `<option value="${escapeHtml(item.id)}"${item.id === state.riskProductId ? ' selected' : ''}>${escapeHtml([item.code, item.name].filter(Boolean).join(' · '))}</option>`).join('')}`
+    ? `<option value="">请选择产品</option>${state.riskProducts.map(item => `<option value="${escapeHtml(item.id)}"${item.id === state.riskProductId ? ' selected' : ''}>${escapeHtml([item.sheet, item.code, item.name].filter(Boolean).join(' · '))}</option>`).join('')}`
     : '<option value="">先上传 Excel</option>';
   const product = selectedRiskProduct();
-  const values = buildPerformanceValues(product);
-  if (product && values?.ready) {
+  const classic = buildPerformanceValues(product);
+  const ccb = buildCcbMetricsValues(product);
+  if (product && (classic || ccb)) {
     preview.hidden = false;
-    const sentencePrefix = String(product.name || '')
-      .replace(/国泰海通|国泰君安/g, '')
-      .replace(/集合资产管理计划|资产管理计划/g, '')
-      .replace(/[（(].*$/, '')
-      .trim() || product.name || '（产品简称）';
-    preview.innerHTML = `
-      <div class="fields">
-        <div><span>成立日</span><strong>${escapeHtml(values.inception)}</strong></div>
-        <div><span>累计净值</span><strong>${escapeHtml(values.nav)}</strong></div>
-        <div><span>年化收益</span><strong>${escapeHtml(values.annualReturn)}%</strong></div>
-        <div><span>最大回撤</span><strong>${escapeHtml(values.maxDrawdown)}%</strong></div>
-      </div>
-      <p class="sentence">字段预览：${escapeHtml(formatPerformanceSentence(sentencePrefix, values))}</p>
-      <p class="lede" style="margin:8px 0 0">写入时保留一页通原文里的产品简称，只替换成立日与三项数值。</p>
-    `;
+    const blocks = [];
+    if (ccb && (ccb.unitNav || ccb.growth || ccb.annual || ccb.asOfSlash)) {
+      blocks.push(`
+        <div class="fields">
+          <div><span>截至</span><strong>${escapeHtml(ccb.asOfChinese || ccb.asOfSlash || '—')}</strong></div>
+          <div><span>单位净值</span><strong>${escapeHtml(ccb.unitNav || '—')}</strong></div>
+          <div><span>累计增长率</span><strong>${escapeHtml(ccb.growth ? `${ccb.growth}%` : '—')}</strong></div>
+          <div><span>年化收益</span><strong>${escapeHtml(ccb.annual ? `${ccb.annual}%` : '—')}</strong></div>
+        </div>
+        <p class="sentence">建行零售预览：${escapeHtml(ccb.ready ? formatCcbSentence(shortProductLabel(product.name), ccb) : '（缺字段，见下方提示）')}</p>
+      `);
+    }
+    if (classic?.ready) {
+      blocks.push(`
+        <div class="fields">
+          <div><span>成立日</span><strong>${escapeHtml(classic.inception)}</strong></div>
+          <div><span>累计净值</span><strong>${escapeHtml(classic.nav)}</strong></div>
+          <div><span>年化收益</span><strong>${escapeHtml(classic.annualReturn)}%</strong></div>
+          <div><span>最大回撤</span><strong>${escapeHtml(classic.maxDrawdown)}%</strong></div>
+        </div>
+        <p class="sentence">产品表现预览：${escapeHtml(formatPerformanceSentence(shortProductLabel(product.name), classic))}</p>
+      `);
+    }
+    blocks.push('<p class="lede" style="margin:8px 0 0">写入时保留原文产品简称/句式，日期与数值做成 Word 修订；建行零售还会改表内累计增长率、年化收益和「数据截至」。</p>');
+    preview.innerHTML = blocks.join('');
+    if (!blocks.length) preview.hidden = true;
   } else {
     preview.hidden = true;
     preview.replaceChildren();
   }
   const notes = [...state.riskWarnings];
   if (state.riskProducts.length && !product) notes.push('请选择要写入的产品行。');
-  if (product && values && !values.ready) notes.push(`缺${values.missing.join('、')}，还不能写入。`);
+  if (product && classic && !classic.ready && ccb && !ccb.ready) {
+    notes.push(`经典句缺${classic.missing.join('、')}；建行零售缺${ccb.missing.join('、')}。`);
+  } else if (product && ccb && !ccb.ready && !(classic && classic.ready)) {
+    notes.push(`建行零售缺${ccb.missing.join('、')}，还不能写入同策略表现。`);
+  }
   error.hidden = !notes.length;
   error.textContent = notes.join(' ');
 }
@@ -859,7 +906,7 @@ async function readRiskExcel(file) {
     state.riskExcel = { name: file.name, bytes };
     state.riskProducts = parsed.products;
     state.riskWarnings = parsed.warnings || [];
-    autoSelectRiskProduct();
+    await autoSelectRiskProduct();
     renderRiskExcel();
   } catch (failure) {
     state.riskExcel = null;
