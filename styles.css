@@ -148,6 +148,13 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; }
 .years { color: var(--teal); font-weight: 700; }
 .bio { color: #405769; white-space: pre-wrap; }
 .upload-box { border: 1px dashed #a9bfd2; border-radius: 8px; padding: 22px; background: #f7fafc; }
+.compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: stretch; }
+.risk-product-label { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; color: var(--muted); font-size: 12px; }
+.risk-product-label select { width: 100%; }
+.risk-preview { margin-top: 12px; background: white; border: 1px solid #e2eaf0; border-radius: 6px; padding: 10px 12px; font-size: 13px; }
+.risk-preview .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin: 8px 0; color: var(--deep); }
+.risk-preview .fields span { color: var(--muted); }
+.risk-preview .sentence { margin: 0; color: #405769; line-height: 1.55; word-break: break-word; }
 .file-entry { display: flex; justify-content: space-between; gap: 12px; background: white; border: 1px solid #e2eaf0; border-radius: 6px; padding: 8px 10px; margin-top: 8px; font-size: 13px; }
 .file-entry.active { border-color: var(--blue); background: #f3f8fc; }
 .summary { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 8px; margin: 16px 0; }
@@ -169,7 +176,7 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; }
 .error { background: #fff3ed; border: 1px solid #eccaba; color: #8a3d24; padding: 12px 14px; border-radius: 8px; }
 footer { max-width: 1180px; margin: 0 auto; padding: 8px 28px 28px; color: #8a9bab; font-size: 12px; display: flex; justify-content: space-between; gap: 16px; }
 @media (max-width: 860px) {
-  .intro, .cards, .company-columns, .summary, .version-row, .toolbar, .element-tools, .manager-card { display: block; }
+  .intro, .cards, .company-columns, .summary, .version-row, .toolbar, .element-tools, .manager-card, .compare-grid, .risk-preview .fields { display: block; }
   .date-card { border: 0; padding: 16px 0 0; }
   .card, .summary div { margin-top: 10px; }
   h1 { font-size: 28px; }

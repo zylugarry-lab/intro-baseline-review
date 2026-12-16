@@ -3,11 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --experimental-loader ./tests/loader.mjs tests/review.test.mjs",
+    "test": "node --experimental-loader ./tests/loader.mjs tests/performance.test.mjs && node --experimental-loader ./tests/loader.mjs tests/review.test.mjs",
+    "test:performance": "node --experimental-loader ./tests/loader.mjs tests/performance.test.mjs",
     "serve": "python3 -m http.server 4173"
   },
   "dependencies": {
     "@xmldom/xmldom": "0.8.11",
-    "jszip": "3.10.1"
+    "jszip": "3.10.1",
+    "xlsx": "0.18.5"
   }
 }

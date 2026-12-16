@@ -1,7 +1,16 @@
 import { companySections, selectVariant, COMPANY_LABELS } from './company.js?v=37';
 import { composeElements, extractCore } from './elements.js?v=43';
 import { buildElementWorkbook, buildManagerWorkbook, parseManagerWorkbook } from './excel.js';
-import { downloadName, readDocxParagraphs, reviewOnePager } from './review.js?v=34';
+import {
+  buildCcbMetricsValues,
+  buildPerformanceValues,
+  formatCcbSentence,
+  formatPerformanceSentence,
+  matchRiskProduct,
+  metricsQueryFromParagraphs,
+} from './performance.js';
+import { downloadName, readDocxParagraphs, reviewOnePager } from './review.js?v=36';
+import { parseRiskMetricsWorkbook } from './risk-excel.js';
 import { applySalesRating } from './risk.js';
 import { binaryDocText, wordKind } from './word.js';
 import { readStored, removeStored, writeStored } from './store.js';
@@ -30,6 +39,11 @@ const state = {
   companyBase: { general: {}, ccb: {} },
   openCard: null,
   onePagers: [],
+  riskExcel: null,
+  riskProducts: [],
+  riskProductId: '',
+  riskWarnings: [],
+  metricsHint: '',
   contracts: [],
   activeId: null,
   reviewedContractId: null,
@@ -597,6 +611,7 @@ function activateContract(id) {
     state.manual = { code: '', salesCode: '' };
     state.nameTouched = false;
     state.riskTouched = false;
+    autoSelectRiskProduct().then(() => renderRiskExcel());
     return;
   }
   state.activeId = contract.id;
@@ -607,6 +622,7 @@ function activateContract(id) {
   state.manual = contract.manual;
   state.nameTouched = contract.nameTouched;
   state.riskTouched = contract.riskTouched;
+  autoSelectRiskProduct().then(() => renderRiskExcel());
 }
 
 function refreshContract(contract) {
@@ -749,6 +765,158 @@ function addOnePagers(files) {
   }
   state.onePagers.push(...accepted);
   renderOnePagers();
+  autoSelectRiskProduct().then(() => renderRiskExcel());
+}
+
+function shortProductLabel(name) {
+  return String(name || '')
+    .replace(/国泰海通|国泰君安/g, '')
+    .replace(/集合资产管理计划|资产管理计划/g, '')
+    .replace(/[（(].*$/, '')
+    .trim() || name || '（产品简称）';
+}
+
+function performanceQuery() {
+  const parts = [];
+  if (state.metricsHint) parts.push(state.metricsHint);
+  const fromElements = elementValue('产品名称');
+  if (fromElements) parts.push(fromElements);
+  const code = activeContract()?.manual.code || '';
+  if (code) parts.push(code);
+  parts.push(...state.onePagers.map(file => file.name));
+  return parts.join(' ');
+}
+
+function selectedRiskProduct() {
+  return state.riskProducts.find(item => item.id === state.riskProductId) || null;
+}
+
+async function refreshMetricsHint() {
+  state.metricsHint = '';
+  const file = state.onePagers[0];
+  if (!file || !/\.docx?$/i.test(file.name)) return;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (wordKind(bytes) !== 'docx') return;
+    const paragraphs = await readDocxParagraphs(bytes);
+    state.metricsHint = metricsQueryFromParagraphs(paragraphs, '') || '';
+  } catch {
+    state.metricsHint = '';
+  }
+}
+
+async function autoSelectRiskProduct() {
+  if (!state.riskProducts.length) {
+    state.riskProductId = '';
+    return;
+  }
+  await refreshMetricsHint();
+  const matched = matchRiskProduct(state.riskProducts, performanceQuery());
+  if (matched) {
+    state.riskProductId = matched.id;
+    return;
+  }
+  if (!state.riskProducts.some(item => item.id === state.riskProductId)) {
+    state.riskProductId = state.riskProducts.length === 1 ? state.riskProducts[0].id : '';
+  }
+}
+
+function renderRiskExcel() {
+  const meta = $('risk-excel-meta');
+  const select = $('risk-product');
+  const preview = $('risk-preview');
+  const error = $('risk-excel-error');
+  if (!meta || !select || !preview || !error) return;
+  if (state.riskExcel) {
+    meta.hidden = false;
+    meta.innerHTML = `<span>${escapeHtml(state.riskExcel.name)} · ${state.riskProducts.length} 只产品</span><button type="button" id="clear-risk-excel" class="text-button">移除</button>`;
+    $('clear-risk-excel')?.addEventListener('click', () => {
+      state.riskExcel = null;
+      state.riskProducts = [];
+      state.riskProductId = '';
+      state.riskWarnings = [];
+      renderRiskExcel();
+    });
+  } else {
+    meta.hidden = true;
+    meta.replaceChildren();
+  }
+  select.disabled = !state.riskProducts.length;
+  select.innerHTML = state.riskProducts.length
+    ? `<option value="">请选择产品</option>${state.riskProducts.map(item => `<option value="${escapeHtml(item.id)}"${item.id === state.riskProductId ? ' selected' : ''}>${escapeHtml([item.sheet, item.code, item.name].filter(Boolean).join(' · '))}</option>`).join('')}`
+    : '<option value="">先上传 Excel</option>';
+  const product = selectedRiskProduct();
+  const classic = buildPerformanceValues(product);
+  const ccb = buildCcbMetricsValues(product);
+  if (product && (classic || ccb)) {
+    preview.hidden = false;
+    const blocks = [];
+    if (ccb && (ccb.unitNav || ccb.growth || ccb.annual || ccb.asOfSlash)) {
+      blocks.push(`
+        <div class="fields">
+          <div><span>截至</span><strong>${escapeHtml(ccb.asOfChinese || ccb.asOfSlash || '—')}</strong></div>
+          <div><span>单位净值</span><strong>${escapeHtml(ccb.unitNav || '—')}</strong></div>
+          <div><span>累计增长率</span><strong>${escapeHtml(ccb.growth ? `${ccb.growth}%` : '—')}</strong></div>
+          <div><span>年化收益</span><strong>${escapeHtml(ccb.annual ? `${ccb.annual}%` : '—')}</strong></div>
+        </div>
+        <p class="sentence">建行零售预览：${escapeHtml(ccb.ready ? formatCcbSentence(shortProductLabel(product.name), ccb) : '（缺字段，见下方提示）')}</p>
+      `);
+    }
+    if (classic?.ready) {
+      blocks.push(`
+        <div class="fields">
+          <div><span>成立日</span><strong>${escapeHtml(classic.inception)}</strong></div>
+          <div><span>累计净值</span><strong>${escapeHtml(classic.nav)}</strong></div>
+          <div><span>年化收益</span><strong>${escapeHtml(classic.annualReturn)}%</strong></div>
+          <div><span>最大回撤</span><strong>${escapeHtml(classic.maxDrawdown)}%</strong></div>
+        </div>
+        <p class="sentence">产品表现预览：${escapeHtml(formatPerformanceSentence(shortProductLabel(product.name), classic))}</p>
+      `);
+    }
+    blocks.push('<p class="lede" style="margin:8px 0 0">写入时保留原文产品简称/句式，日期与数值做成 Word 修订；建行零售还会改表内累计增长率、年化收益和「数据截至」。</p>');
+    preview.innerHTML = blocks.join('');
+    if (!blocks.length) preview.hidden = true;
+  } else {
+    preview.hidden = true;
+    preview.replaceChildren();
+  }
+  const notes = [...state.riskWarnings];
+  if (state.riskProducts.length && !product) notes.push('请选择要写入的产品行。');
+  if (product && classic && !classic.ready && ccb && !ccb.ready) {
+    notes.push(`经典句缺${classic.missing.join('、')}；建行零售缺${ccb.missing.join('、')}。`);
+  } else if (product && ccb && !ccb.ready && !(classic && classic.ready)) {
+    notes.push(`建行零售缺${ccb.missing.join('、')}，还不能写入同策略表现。`);
+  }
+  error.hidden = !notes.length;
+  error.textContent = notes.join(' ');
+}
+
+async function readRiskExcel(file) {
+  const error = $('risk-excel-error');
+  error.hidden = true;
+  if (!file) return;
+  if (!/\.xlsx?$/i.test(file.name)) {
+    error.hidden = false;
+    error.textContent = '风险指标请使用 Excel 文件（.xls 或 .xlsx）。';
+    return;
+  }
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const parsed = await parseRiskMetricsWorkbook(bytes, file.name);
+    state.riskExcel = { name: file.name, bytes };
+    state.riskProducts = parsed.products;
+    state.riskWarnings = parsed.warnings || [];
+    await autoSelectRiskProduct();
+    renderRiskExcel();
+  } catch (failure) {
+    state.riskExcel = null;
+    state.riskProducts = [];
+    state.riskProductId = '';
+    state.riskWarnings = [];
+    renderRiskExcel();
+    error.hidden = false;
+    error.textContent = failure.message || '风险指标 Excel 没有读出来。';
+  }
 }
 
 function posterFormat() {
@@ -856,8 +1024,9 @@ function renderOnePagers() {
     <div class="file-entry"><span>${escapeHtml(file.name)}</span><button type="button" data-remove="${index}" class="text-button">移除</button></div>
   `).join('');
   $('run').disabled = state.onePagers.length === 0;
+  const riskBit = selectedRiskProduct() ? '并写入选中产品的「产品表现」数值。' : (state.riskExcel ? '已上传风险指标表，请选择产品后再写入表现句。' : '');
   $('compare-hint').textContent = state.onePagers.length
-    ? `${riskHint()}将用${state.variant === 'ccb' ? '建行版' : '通用版'}公司介绍，按 ${state.asOf} 的经理年限核对 ${state.onePagers.length} 份一页通。`
+    ? `${riskHint()}将用${state.variant === 'ccb' ? '建行版' : '通用版'}公司介绍，按 ${state.asOf} 的经理年限核对 ${state.onePagers.length} 份一页通。${riskBit}`
     : '选择文件后开始核对。';
 }
 
@@ -890,7 +1059,9 @@ function renderResults(results) {
           ${item.companyLabels.length ? `公司介绍改动：${escapeHtml(item.companyLabels.join('、'))}。` : ''}
           ${item.elementLabels?.length ? `产品要素改动：${escapeHtml(item.elementLabels.join('、'))}。` : ''}
           ${item.riskUpdated ? '风险揭示已按要素表修改。' : ''}
-          ${item.lockUpdated ? '锁定期天数已按要素表修改。' : ''}</p>
+          ${item.lockUpdated ? '锁定期天数已按要素表修改。' : ''}
+          ${item.performanceUpdated ? '产品表现已按风险指标表修改。' : ''}</p>
+        ${item.performancePreview ? `<div class="diff"><del>${escapeHtml(item.performancePreview.before)}</del>\n<ins>${escapeHtml(item.performancePreview.after)}</ins></div>` : ''}
         ${item.managers.map(manager => `<p><span class="badge ${manager.status}">${manager.status === 'updated' ? '已修改' : manager.status === 'inserted' ? '已补入' : manager.status === 'removed' ? '已删除' : '一致'}</span>${escapeHtml(manager.name)} ${(manager.calculations || []).map(calc => `${calc.label} ${calc.years}`).join(' · ')}</p>${manager.status === 'unchanged' ? '' : `<div class="diff"><del>${escapeHtml(manager.before || '（空）')}</del>\n<ins>${escapeHtml(manager.after || '（已删除）')}</ins></div>`}`).join('')}
         ${item.warnings.map(warning => `<p class="warn">${escapeHtml(warning)}</p>`).join('')}
         ${item.changed ? `<button class="primary" type="button" data-download="${index}">下载一页通</button>` : ''}
@@ -968,11 +1139,13 @@ async function runReview() {
           elementRisk: elementValue('产品风险等级'),
           elements,
           productCode: activeContract()?.manual.code || '',
+          performanceProduct: selectedRiskProduct(),
         }));
       } catch (error) {
         results.push({
           fileName: file.name, changed: false, bytes: new Uint8Array(), warnings: [error.message || '核对失败。'],
-          managers: [], companyLabels: [], elementLabels: [], riskUpdated: false, lockUpdated: false, changeCount: 0,
+          managers: [], companyLabels: [], elementLabels: [], riskUpdated: false, lockUpdated: false,
+          performanceUpdated: false, performancePreview: null, changeCount: 0,
         });
       }
     }
@@ -1121,6 +1294,24 @@ function bind() {
   $('download-general').addEventListener('click', () => downloadCompany('general'));
   $('download-ccb').addEventListener('click', () => downloadCompany('ccb'));
   $('onepager-file').addEventListener('change', event => { addOnePagers(event.target.files); event.target.value = ''; });
+  $('risk-excel-file').addEventListener('change', event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) readRiskExcel(file);
+  });
+  $('risk-product').addEventListener('change', () => {
+    state.riskProductId = $('risk-product').value || '';
+    renderRiskExcel();
+    renderOnePagers();
+  });
+  bindDrop($('risk-excel-drop'), files => {
+    const file = files.find(item => /\.xlsx?$/i.test(item.name));
+    if (file) readRiskExcel(file);
+    else if (files.length) {
+      $('risk-excel-error').hidden = false;
+      $('risk-excel-error').textContent = '风险指标请使用 Excel 文件（.xls 或 .xlsx）。';
+    }
+  });
   $('contract-file').addEventListener('change', event => {
     const files = [...(event.target.files || [])];
     event.target.value = '';
