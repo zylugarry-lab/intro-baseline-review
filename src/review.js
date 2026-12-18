@@ -1,8 +1,8 @@
 import { planCompanyEdits } from './company.js';
-import { planCoverNameEdits, planElementEdits, planProductCodeEdits, productCodeOf } from './element-review.js?v=32';
+import { planCoverNameEdits, planElementEdits, planProductCodeEdits, planProductNameSweep, productCodeOf } from './element-review.js?v=33';
 import { planLockEdits } from './lock.js';
 import { planManagerEdits } from './managers.js';
-import { planPerformanceEdits } from './performance.js';
+import { isComparableStrategyProduct, officialNameForProduct, officialNameFromParagraphs, officialProductName, planPerformanceEdits, productCodeFromParagraphs, productFitsCurrent } from './performance.js';
 import { planRiskEdits } from './risk.js';
 import { applyParagraphEdits, deleteParagraph, insertParagraphAfter, maxRevisionId } from './revise.js?v=34';
 import { collectParagraphs, parseXml, serializeXml, NS } from './xml.js';
@@ -63,10 +63,25 @@ export async function reviewOnePager({ bytes, fileName, companyBytes, variant, r
   }
   const risk = planRiskEdits(paragraphs, elementRisk, skipRisk);
   const lock = planLockEdits(paragraphs, elements, skipRisk);
-  const performance = performanceProduct
-    ? planPerformanceEdits(paragraphs, performanceProduct)
-    : { edits: [], warnings: [], preview: null };
-  const edits = [...company.edits, ...managers.edits, ...elementPlan.edits, ...cover.edits, ...codeLine.edits, ...risk.edits, ...lock.edits, ...performance.edits];
+  const officialName = officialProductName(productNameValue) || officialNameFromParagraphs(paragraphs);
+  const currentCode = productCodeOf(productNameValue) || productCode || productCodeFromParagraphs(paragraphs);
+  const performanceFits = !performanceProduct
+    || productFitsCurrent(performanceProduct, officialName, currentCode)
+    || isComparableStrategyProduct(paragraphs, performanceProduct);
+  const performance = performanceProduct && performanceFits
+    ? planPerformanceEdits(paragraphs, {
+      ...performanceProduct,
+      officialName: officialNameForProduct(performanceProduct.officialName || officialName, performanceProduct) || officialName,
+    })
+    : { edits: [], warnings: performanceProduct && !performanceFits ? ['风险指标行与当前合同/一页通产品不一致，没有用这一行覆盖产品表现。'] : [], preview: null };
+  const sweptParagraphs = new Set((performance.edits || []).map(edit => edit.paragraphId).filter(Boolean));
+  const nameSweep = planProductNameSweep(
+    paragraphs,
+    officialName,
+    performanceFits && performanceProduct?.name ? [performanceProduct.name] : [],
+  );
+  nameSweep.edits = nameSweep.edits.filter(edit => !sweptParagraphs.has(edit.paragraphId));
+  const edits = [...company.edits, ...managers.edits, ...elementPlan.edits, ...cover.edits, ...codeLine.edits, ...nameSweep.edits, ...risk.edits, ...lock.edits, ...performance.edits];
   const warnings = [...company.warnings, ...managers.warnings, ...elementPlan.warnings, ...risk.warnings, ...lock.warnings, ...performance.warnings];
   const byParagraph = new Map();
   const blocked = new Set();
