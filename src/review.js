@@ -2,7 +2,7 @@ import { planCompanyEdits } from './company.js';
 import { planCoverNameEdits, planElementEdits, planProductCodeEdits, productCodeOf } from './element-review.js?v=32';
 import { planLockEdits } from './lock.js';
 import { planManagerEdits } from './managers.js';
-import { planPerformanceEdits } from './performance.js';
+import { officialNameForProduct, officialNameFromParagraphs, officialProductName, planPerformanceEdits } from './performance.js';
 import { planRiskEdits } from './risk.js';
 import { applyParagraphEdits, deleteParagraph, insertParagraphAfter, maxRevisionId } from './revise.js?v=34';
 import { collectParagraphs, parseXml, serializeXml, NS } from './xml.js';
@@ -63,8 +63,12 @@ export async function reviewOnePager({ bytes, fileName, companyBytes, variant, r
   }
   const risk = planRiskEdits(paragraphs, elementRisk, skipRisk);
   const lock = planLockEdits(paragraphs, elements, skipRisk);
+  const officialName = officialProductName(productNameValue) || officialNameFromParagraphs(paragraphs);
   const performance = performanceProduct
-    ? planPerformanceEdits(paragraphs, performanceProduct)
+    ? planPerformanceEdits(paragraphs, {
+      ...performanceProduct,
+      officialName: officialNameForProduct(performanceProduct.officialName || officialName, performanceProduct),
+    })
     : { edits: [], warnings: [], preview: null };
   const edits = [...company.edits, ...managers.edits, ...elementPlan.edits, ...cover.edits, ...codeLine.edits, ...risk.edits, ...lock.edits, ...performance.edits];
   const warnings = [...company.warnings, ...managers.warnings, ...elementPlan.warnings, ...risk.warnings, ...lock.warnings, ...performance.warnings];

@@ -5,11 +5,16 @@ import JSZip from 'jszip';
 import {
   buildCcbMetricsValues,
   buildPerformanceValues,
+  buildUnitNavValues,
   endDateFromFileName,
   formatPercent,
   matchRiskProduct,
   metricsQueryFromParagraphs,
+  officialNameForProduct,
+  officialNameFromParagraphs,
+  parseDateValue,
   planPerformanceEdits,
+  productCodeFromParagraphs,
   productTokens,
   riskHeaderKey,
 } from '../src/performance.js';
@@ -42,6 +47,9 @@ check(formatPercent(0.0228, 2) === '2.28' && formatPercent(0.013546, 4) === '1.3
 check(endDateFromFileName('各产品业绩截止20260930.xls') === '2026-09-30', '文件名截止日解析');
 check(productTokens('【一页通  202612】国泰君安君享年华定开债12M122号（2）.docx').includes('12M122'), '从文件名抽出 12M122');
 check(productTokens('国泰君安君享多元稳健ALPHA7号').some(token => /ALPHA7/i.test(token)), '抽出 ALPHA7');
+check(productTokens('国泰君安福星君享（信用优享）12个月3号集合资产管理计划').includes('12个月3号'), '抽出 12个月3号');
+check(parseDateValue(new Date(2025, 0, 10)) === '2025-01-10', '本地午夜成立日不因时区少一天');
+check(parseDateValue(new Date(2026, 11, 15)) === '2026-12-15', '本地午夜结束日不因时区少一天');
 
 const riskFixture = await parseRiskMetricsWorkbook(read('tests/fixtures/risk-metrics-12m122.xlsx'), 'risk-metrics-12m122.xlsx');
 check(riskFixture.products.length >= 2, `夹具风险表读到 ${riskFixture.products.length} 只产品`);
@@ -144,6 +152,69 @@ if (existsSync(ccbExcelPath) && existsSync(ccbDocPath)) {
   check(out.some(paragraph => paragraph.text === '5.00%'), '建行表内年化收益已替换');
   check(out.some(paragraph => paragraph.text.includes('数据截至2026/10/15')), '建行数据截至已替换');
   check(!ccbPlan.edits.some(edit => /资产管理规模/.test(edit.before) || /6月末/.test(edit.before)), '业绩写入不改公司规模截至日');
+}
+
+const fuxingXls = existsSync(new URL('tests/fixtures/产品风险指标视图_20261218.xls', root))
+  ? 'tests/fixtures/产品风险指标视图_20261218.xls'
+  : '';
+const fuxingStoreXls = '/cursor/stores/bc-b08ad689-1d87-4845-ade2-9de5031d077a/uploads/产品风险指标视图_20261218_1657.xls';
+const fuxingXlsPath = fuxingXls || (existsSync(fuxingStoreXls) ? fuxingStoreXls : '');
+if (fuxingXlsPath) {
+  const fuxingBytes = fuxingXlsPath.startsWith('tests/') ? read(fuxingXlsPath) : new Uint8Array(readFileSync(fuxingXlsPath));
+  const fuxingBook = await parseRiskMetricsWorkbook(fuxingBytes, '产品风险指标视图_20261218_1657.xls');
+  check(fuxingBook.products.length === 3, `福星样例表读到 ${fuxingBook.products.length} 只产品`);
+  check(fuxingBook.defaultEndDate === '', '样例文件名日期不拿来当结束日');
+  const fullName = '国泰君安福星君享（信用优享）12个月3号集合资产管理计划';
+  check(matchRiskProduct(fuxingBook.products, '福星君享') == null, '仅「福星君享」不误配到第一只同系列产品');
+  const byFull = matchRiskProduct(fuxingBook.products, fullName);
+  check(byFull?.code === '957030', `全称匹配到 12个月3号：${byFull?.code || '无'}`);
+  const byFile = matchRiskProduct(fuxingBook.products, '【一页通  202612】国泰君安福星君享（信用优享）12个月3号 (1).docx');
+  check(byFile?.code === '957030', '一页通文件名匹配到 12个月3号');
+  const byCode = matchRiskProduct(fuxingBook.products, '957030');
+  check(byCode?.code === '957030' && byCode.inception === '2025-01-10' && byCode.endDate === '2026-12-15', `957030 成立/结束日：${byCode?.inception} / ${byCode?.endDate}`);
+  const other = matchRiskProduct(fuxingBook.products, '957155');
+  check(officialNameForProduct(fullName, other) === '', '合同全称不套到另一只福星产品上');
+  check(officialNameForProduct(fullName, byCode) === fullName, '合同全称可用于匹配到的 12个月3号');
+  check(byCode.nav === 1.0537 && byCode.unitNav === 1.0259, '957030 累计/单位净值');
+  const unitValues = buildUnitNavValues(byCode);
+  check(unitValues.ready && unitValues.inception === '2025/01/10' && unitValues.unitNav === '1.0259' && unitValues.annualReturn === '2.78' && unitValues.asOfSlash === '2026/12/15', '12个月3号单位净值句字段');
+}
+
+const fuxingDoc = '/cursor/stores/bc-b08ad689-1d87-4845-ade2-9de5031d077a/uploads/【一页通  202612】国泰君安福星君享（信用优享）12个月3号 (1).docx';
+if (fuxingXlsPath && existsSync(fuxingDoc)) {
+  const fuxingBook = await parseRiskMetricsWorkbook(
+    fuxingXlsPath.startsWith('tests/') ? read(fuxingXlsPath) : new Uint8Array(readFileSync(fuxingXlsPath)),
+    '产品风险指标视图_20261218_1657.xls',
+  );
+  const fuxingParas = await readDocxParagraphs(new Uint8Array(readFileSync(fuxingDoc)));
+  const official = officialNameFromParagraphs(fuxingParas);
+  check(official === '国泰君安福星君享（信用优享）12个月3号集合资产管理计划', `一页通全称：${official}`);
+  check(productCodeFromParagraphs(fuxingParas) === '957030', '一页通抽出产品代码 957030');
+  const query = [official, productCodeFromParagraphs(fuxingParas), '【一页通  202612】国泰君安福星君享（信用优享）12个月3号 (1).docx', metricsQueryFromParagraphs(fuxingParas, '')].join(' ');
+  const matched = matchRiskProduct(fuxingBook.products, query);
+  check(matched?.code === '957030', `福星一页通匹配 ${matched?.code || '无'}`);
+  const plannedFuxing = planPerformanceEdits(fuxingParas, { ...matched, officialName: official });
+  check(plannedFuxing.preview?.after.includes(official), '预览使用合同/一页通全称');
+  check(!/福星君享产品截至|福星君享成立于/.test(plannedFuxing.preview?.after || ''), '预览不缩成福星君享简称');
+  check(plannedFuxing.preview?.after.includes('成立于2025/01/10') && plannedFuxing.preview.after.includes('集合计划单位净值为1.0259元') && plannedFuxing.preview.after.includes('成立以来年化收益率2.78%。') && !plannedFuxing.preview.after.includes('2.78%。。'), '福星产品表现预览数值');
+  check(plannedFuxing.edits.some(edit => edit.label === '数据截至' && edit.after === '2026/12/15'), '数据来源截至日改为结束日期');
+  check(!plannedFuxing.edits.some(edit => /6月末|资产管理规模/.test(edit.before)), '不改公司规模截至日');
+
+  const fuxingRun = await reviewOnePager({
+    bytes: new Uint8Array(readFileSync(fuxingDoc)),
+    fileName: '【一页通  202612】国泰君安福星君享（信用优享）12个月3号 (1).docx',
+    variant: 'ccb',
+    records: [],
+    asOf: AS_OF,
+    companyBytes: read('assets/company-introduction-ccb.docx'),
+    performanceProduct: matched,
+  });
+  check(fuxingRun.performanceUpdated, '福星一页通写入产品表现');
+  const fuxingOut = await readDocxParagraphs(fuxingRun.bytes);
+  check(fuxingOut.some(paragraph => paragraph.text.includes(`${official}成立于2025/01/10`) && paragraph.text.includes('集合计划单位净值为1.0259元') && paragraph.text.includes('成立以来年化收益率2.78%')), '写出全称与正确成立日/净值/年化');
+  check(fuxingOut.some(paragraph => paragraph.text.includes('截至2026/12/15')), '写出结束日期 2026/12/15');
+  check(fuxingOut.some(paragraph => paragraph.text.includes('截至2026年6月末')), '公司规模截至日保持原样');
+  check(!fuxingOut.some(paragraph => /17个月1号/.test(paragraph.text) && /成立于/.test(paragraph.text)), '产品表现不再沿用 17个月1号');
 }
 
 if (failed) {

@@ -1,8 +1,10 @@
 /** Fill one-pager performance metrics from a 产品风险指标 / 各产品业绩 Excel row. */
 
 const CLASSIC_PATTERN = /成立于\s*([\d/年月日.\-]+)\s*[，,]\s*最新累计净值为\s*([\d.]+)\s*元[，,]\s*年化收益为\s*([\d.]+)\s*%[，,]\s*最大回撤\s*([\d.]+)\s*%/;
+const UNIT_NAV_PATTERN = /成立于\s*([\d/年月日.\-]+)\s*[，,]\s*集合计划单位净值为\s*([\d.]+)\s*元[，,]\s*成立以来年化收益率\s*([\d.]+)\s*%。?/;
 const CCB_SENTENCE_PATTERN = /产品截至\s*([\d/年月日.\-]+)\s*[，,]\s*集合计划单位净值为\s*([\d.]+)\s*元[，,]\s*累计增长率为\s*([\d.]+)\s*%[，,]\s*年化收益[率增长率]*\s*([\d.]+)\s*%/;
 const DATA_ASOF_PATTERN = /数据截至\s*([\d/年月日.\-]+)/;
+const SOURCE_ASOF_PATTERN = /数据来源[：:][^。\n]*截至\s*(\d{4}[/.年-]\d{1,2}[/.月-]\d{1,2}日?)/;
 const LABEL_VALUE = {
   inception: /^(?:产品)?成立日期$/,
   growth: /^累计增长率$/,
@@ -43,21 +45,34 @@ function excelSerialToIso(value) {
   return date.toISOString().slice(0, 10);
 }
 
+function isoFromParts(year, month, day) {
+  if (!year || !month || !day) return '';
+  const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day ? iso : '';
+}
+
+/** SheetJS date-only cells are local midnight. UTC getters shift the calendar day east of UTC. */
+function dateObjectToIso(value) {
+  const utcMidnight = value.getUTCHours() === 0 && value.getUTCMinutes() === 0 && value.getUTCSeconds() === 0 && value.getUTCMilliseconds() === 0;
+  const localMidnight = value.getHours() === 0 && value.getMinutes() === 0 && value.getSeconds() === 0 && value.getMilliseconds() === 0;
+  if (localMidnight && !utcMidnight) return isoFromParts(value.getFullYear(), value.getMonth() + 1, value.getDate());
+  if (utcMidnight) return isoFromParts(value.getUTCFullYear(), value.getUTCMonth() + 1, value.getUTCDate());
+  return isoFromParts(value.getFullYear(), value.getMonth() + 1, value.getDate());
+}
+
 export function parseDateValue(value) {
   if (value == null || value === '') return '';
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return `${value.getUTCFullYear()}-${String(value.getUTCMonth() + 1).padStart(2, '0')}-${String(value.getUTCDate()).padStart(2, '0')}`;
-  }
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return dateObjectToIso(value);
   if (typeof value === 'number') return excelSerialToIso(value);
   const text = String(value).trim();
-  const match = text.match(/^(\d{4})[年/.\-](\d{1,2})[月/.\-](\d{1,2})/);
-  if (match) {
-    const iso = `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
-    const [year, month, day] = iso.split('-').map(Number);
-    const parsed = new Date(Date.UTC(year, month - 1, day));
-    return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day ? iso : '';
+  if (/^\d{4}-\d{2}-\d{2}T/.test(text)) {
+    const parsed = new Date(text);
+    return Number.isNaN(parsed.getTime()) ? '' : dateObjectToIso(parsed);
   }
-  if (/^\d{8}$/.test(text)) return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
+  const match = text.match(/^(\d{4})[年/.\-](\d{1,2})[月/.\-](\d{1,2})/);
+  if (match) return isoFromParts(Number(match[1]), Number(match[2]), Number(match[3]));
+  if (/^\d{8}$/.test(text)) return isoFromParts(Number(text.slice(0, 4)), Number(text.slice(4, 6)), Number(text.slice(6, 8)));
   return '';
 }
 
@@ -126,11 +141,49 @@ function trimFixed(value, digits) {
   return fixed.replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
 }
 
+export function officialProductName(value) {
+  return String(value || '')
+    .split('\n')[0]
+    .replace(/^[Øø]\s*/, '')
+    .replace(/[（(]\s*产品代码[：:][^）)]*[）)]/g, '')
+    .trim();
+}
+
+export function officialNameFromParagraphs(paragraphs) {
+  const body = (paragraphs || []).filter(paragraph => paragraph.part === 'word/document.xml' || !paragraph.part);
+  for (let index = 0; index < body.length; index += 1) {
+    if (String(body[index].text || '').trim() !== '产品名称') continue;
+    const next = officialProductName(body[index + 1]?.text);
+    if (next) return next;
+  }
+  for (const paragraph of body) {
+    if (paragraph.tableId) continue;
+    const text = officialProductName(paragraph.text);
+    if (!text || text.length > 80) continue;
+    if (/产品代码|成立于|产品截至/.test(text)) continue;
+    if (/集合资产管理计划/.test(text)) return text;
+  }
+  return '';
+}
+
+export function productCodeFromParagraphs(paragraphs) {
+  for (const paragraph of paragraphs || []) {
+    const match = String(paragraph.text || '').match(/产品代码[（(：:\s]*([A-Za-z0-9]{4,8})/);
+    if (match) return match[1];
+  }
+  return '';
+}
+
+function normalizeMatchText(value) {
+  return String(value || '').normalize('NFKC').replace(/[（(].*?[）)]/g, '').replace(/\s+/g, '');
+}
+
 export function productTokens(query) {
   const text = String(query || '').normalize('NFKC');
   const tokens = new Set();
   const code = text.match(/\b\d{5,6}\b/)?.[0];
   if (code) tokens.add(code);
+  for (const match of text.matchAll(/\d+个月\d+号/g)) tokens.add(match[0]);
   for (const match of text.matchAll(/\d{1,2}M\d{2,4}/gi)) tokens.add(match[0].toUpperCase());
   for (const match of text.matchAll(/ALPHA\s*\d+/gi)) tokens.add(match[0].replace(/\s+/g, '').toUpperCase());
   for (const match of text.matchAll(/[A-Za-z]*\d+[A-Za-z]*号?/g)) {
@@ -149,13 +202,16 @@ export function productTokens(query) {
 }
 
 function scoreProduct(product, query) {
-  const hay = `${product.code || ''} ${product.name || ''}`.normalize('NFKC');
+  const hayRaw = `${product.code || ''} ${product.name || ''}`.normalize('NFKC');
+  const hay = `${hayRaw} ${normalizeMatchText(hayRaw)}`.toUpperCase();
   const tokens = productTokens(query);
   if (!tokens.length) return 0;
   let score = 0;
   for (const token of tokens) {
+    const needle = String(token).toUpperCase();
+    const compact = normalizeMatchText(token).toUpperCase();
     if (product.code && product.code === token) score += 100;
-    else if (hay.toUpperCase().includes(String(token).toUpperCase())) score += Math.min(50, String(token).length + 5);
+    else if (hay.includes(needle) || (compact && hay.includes(compact))) score += Math.min(50, String(token).length + 5);
   }
   return score;
 }
@@ -166,14 +222,18 @@ export function matchRiskProduct(products, query) {
   if (!String(query || '').trim()) return list.length === 1 ? list[0] : null;
   let best = null;
   let bestScore = 0;
+  let ties = 0;
   for (const product of list) {
     const score = scoreProduct(product, query);
     if (score > bestScore) {
       best = product;
       bestScore = score;
+      ties = 1;
+    } else if (score > 0 && score === bestScore) {
+      ties += 1;
     }
   }
-  return bestScore > 0 ? best : null;
+  return bestScore > 0 && ties === 1 ? best : null;
 }
 
 /** Prefer the comparable-strategy sentence product (e.g. ALPHA7) when present in the one-pager. */
@@ -187,6 +247,16 @@ export function metricsQueryFromParagraphs(paragraphs, fallback = '') {
       const prefix = text.slice(0, classic.index).replace(/^[Øø]\s*/, '');
       if (prefix.trim()) return prefix.trim();
     }
+  }
+  const official = officialNameFromParagraphs(paragraphs);
+  if (official) return official;
+  const code = productCodeFromParagraphs(paragraphs);
+  if (code) return code;
+  for (const paragraph of paragraphs || []) {
+    const unit = String(paragraph.text || '').match(UNIT_NAV_PATTERN);
+    if (!unit) continue;
+    const prefix = paragraph.text.slice(0, unit.index).replace(/^[Øø]\s*/, '');
+    if (prefix.trim()) return prefix.trim();
   }
   return fallback;
 }
@@ -251,6 +321,59 @@ export function formatCcbSentence(prefix, values) {
   return `${head}产品截至${values.asOfChinese}，集合计划单位净值为${values.unitNav} 元，累计增长率为${values.growth}%，年化收益率${values.annual}%。`;
 }
 
+export function buildUnitNavValues(product) {
+  if (!product) return null;
+  const inception = formatInceptionDate(product.inception);
+  const unitNav = formatUnitNav(product.unitNav ?? product.nav);
+  const annualReturn = formatPercent(product.annualReturn, 2);
+  const asOfSlash = formatSlashDate(product.endDate || '');
+  const missing = [];
+  if (!inception) missing.push('成立日期');
+  if (!unitNav) missing.push('单位净值');
+  if (!annualReturn) missing.push('年化收益');
+  return {
+    inception,
+    unitNav,
+    annualReturn,
+    asOfSlash,
+    missing,
+    ready: missing.length === 0,
+  };
+}
+
+export function formatUnitNavSentence(prefix, values) {
+  if (!values?.ready) return '';
+  const head = String(prefix || '').replace(/\s+$/, '');
+  return `${head}成立于${values.inception}，集合计划单位净值为${values.unitNav}元，成立以来年化收益率${values.annualReturn}%。`;
+}
+
+export function officialNameForProduct(officialName, product) {
+  const official = officialProductName(officialName);
+  if (!official || !product) return '';
+  const left = normalizeMatchText(official);
+  const right = normalizeMatchText(product.name || '');
+  if (left && right && (left === right || left.includes(right) || right.includes(left))) return official;
+  const leftTerm = official.match(/\d+个月\d+号/)?.[0];
+  const rightTerm = String(product.name || '').normalize('NFKC').match(/\d+个月\d+号/)?.[0];
+  if (leftTerm && rightTerm) return leftTerm === rightTerm ? official : '';
+  if (product.code && official.includes(product.code)) return official;
+  return '';
+}
+
+export function displayProductName(product) {
+  const official = officialNameForProduct(product?.officialName, product);
+  return official || officialProductName(product?.name || '') || product?.name || '';
+}
+
+function prefixWithOfficialName(prefix, product) {
+  const official = officialNameForProduct(product?.officialName, product);
+  if (!official) return prefix;
+  const bullet = String(prefix || '').match(/^[Øø]\s*/)?.[0] || '';
+  const current = String(prefix || '').slice(bullet.length).trim();
+  if (!current || /集合资产管理计划|资产管理计划/.test(current) || current === official) return `${bullet}${official}`;
+  return prefix;
+}
+
 export function findPerformanceParagraph(paragraphs) {
   const body = (paragraphs || []).filter(paragraph => paragraph.part === 'word/document.xml');
   const scored = [];
@@ -289,25 +412,43 @@ function planClassicPerformanceEdits(paragraphs, product) {
   if (!paragraph) return { edits: [], warnings: [], preview: null, values };
   const match = paragraph.text.match(CLASSIC_PATTERN);
   if (!match) return { edits: [], warnings: [], preview: null, values };
-  const prefix = paragraph.text.slice(0, match.index);
+  const prefix = prefixWithOfficialName(paragraph.text.slice(0, match.index), product);
   const afterFull = formatPerformanceSentence(prefix, values);
   const before = match[0];
   const nextChunk = afterFull.slice(prefix.length);
   const preview = {
     kind: 'classic',
-    productName: product.name || '',
+    productName: displayProductName(product),
     productCode: product.code || '',
     fields: values,
     before: paragraph.text,
     after: `${prefix}${nextChunk}${paragraph.text.slice(match.index + before.length)}`,
   };
-  if (before === nextChunk) return { edits: [], warnings: [], preview, values, unchanged: true };
+  if (prefix === paragraph.text.slice(0, match.index)) {
+    if (before === nextChunk) return { edits: [], warnings: [], preview, values, unchanged: true };
+    return {
+      edits: [{
+        paragraphId: paragraph.id,
+        start: match.index,
+        before,
+        after: nextChunk,
+        label: '产品表现',
+        source: 'performance',
+      }],
+      warnings: [],
+      preview,
+      values,
+    };
+  }
+  const wholeBefore = `${paragraph.text.slice(0, match.index)}${before}`;
+  const wholeAfter = `${prefix}${nextChunk}`;
+  if (wholeBefore === wholeAfter) return { edits: [], warnings: [], preview, values, unchanged: true };
   return {
     edits: [{
       paragraphId: paragraph.id,
-      start: match.index,
-      before,
-      after: nextChunk,
+      start: 0,
+      before: wholeBefore,
+      after: wholeAfter,
       label: '产品表现',
       source: 'performance',
     }],
@@ -315,6 +456,80 @@ function planClassicPerformanceEdits(paragraphs, product) {
     preview,
     values,
   };
+}
+
+function findUnitNavParagraph(paragraphs) {
+  const body = (paragraphs || []).filter(paragraph => paragraph.part === 'word/document.xml');
+  const scored = [];
+  for (let index = 0; index < body.length; index += 1) {
+    const paragraph = body[index];
+    const text = paragraph.text || '';
+    if (!UNIT_NAV_PATTERN.test(text)) continue;
+    let score = 1;
+    if (/产品表现/.test(text)) score += 5;
+    const prev = body[index - 1]?.text || '';
+    if (/产品表现/.test(prev)) score += 8;
+    scored.push({ paragraph, score });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0]?.paragraph || null;
+}
+
+function planUnitNavPerformanceEdits(paragraphs, product) {
+  const values = buildUnitNavValues(product);
+  if (!values?.ready) return { edits: [], warnings: [], preview: null, values };
+  const paragraph = findUnitNavParagraph(paragraphs);
+  if (!paragraph) return { edits: [], warnings: [], preview: null, values };
+  const match = paragraph.text.match(UNIT_NAV_PATTERN);
+  if (!match) return { edits: [], warnings: [], preview: null, values };
+  const originalPrefix = paragraph.text.slice(0, match.index);
+  const prefix = prefixWithOfficialName(originalPrefix, product);
+  const nextChunk = formatUnitNavSentence(prefix, values).slice(prefix.length);
+  const after = `${prefix}${nextChunk}${paragraph.text.slice(match.index + match[0].length)}`;
+  const preview = {
+    kind: 'unitNav',
+    productName: displayProductName(product),
+    productCode: product.code || '',
+    fields: values,
+    before: paragraph.text,
+    after,
+  };
+  const edits = [];
+  if (prefix === originalPrefix) {
+    if (match[0] !== nextChunk) {
+      edits.push({
+        paragraphId: paragraph.id,
+        start: match.index,
+        before: match[0],
+        after: nextChunk,
+        label: '产品表现',
+        source: 'performance',
+      });
+    }
+  } else {
+    const wholeBefore = `${originalPrefix}${match[0]}`;
+    const wholeAfter = `${prefix}${nextChunk}`;
+    if (wholeBefore !== wholeAfter) {
+      edits.push({
+        paragraphId: paragraph.id,
+        start: 0,
+        before: wholeBefore,
+        after: wholeAfter,
+        label: '产品表现',
+        source: 'performance',
+      });
+    }
+  }
+  const body = (paragraphs || []).filter(item => item.part === 'word/document.xml');
+  if (values.asOfSlash) {
+    for (const item of body) {
+      if (/资产管理规模|公司资产/.test(item.text || '')) continue;
+      const source = String(item.text || '').match(SOURCE_ASOF_PATTERN);
+      if (!source) continue;
+      pushReplace(edits, item, source[1], values.asOfSlash, '数据截至');
+    }
+  }
+  return { edits, warnings: [], preview, values, unchanged: edits.length === 0 };
 }
 
 function valueAfterLabel(paragraphs, labelPattern) {
@@ -348,11 +563,26 @@ function planCcbMetricsEdits(paragraphs, product) {
   for (const paragraph of body) {
     const match = paragraph.text.match(CCB_SENTENCE_PATTERN);
     if (!match) continue;
-    const prefix = paragraph.text.slice(0, match.index);
+    const originalPrefix = paragraph.text.slice(0, match.index);
+    const prefix = prefixWithOfficialName(originalPrefix, product);
     const nextChunk = formatCcbSentence(prefix, values).slice(prefix.length);
     sentenceBefore = paragraph.text;
     sentenceAfter = `${prefix}${nextChunk}${paragraph.text.slice(match.index + match[0].length)}`;
-    pushReplace(edits, paragraph, match[0], nextChunk, '同策略产品表现');
+    if (prefix === originalPrefix) pushReplace(edits, paragraph, match[0], nextChunk, '同策略产品表现');
+    else {
+      const wholeBefore = `${originalPrefix}${match[0]}`;
+      const wholeAfter = `${prefix}${nextChunk}`;
+      if (wholeBefore !== wholeAfter) {
+        edits.push({
+          paragraphId: paragraph.id,
+          start: 0,
+          before: wholeBefore,
+          after: wholeAfter,
+          label: '同策略产品表现',
+          source: 'performance',
+        });
+      }
+    }
     break;
   }
   const inceptionCell = valueAfterLabel(paragraphs, LABEL_VALUE.inception);
@@ -384,7 +614,7 @@ function planCcbMetricsEdits(paragraphs, product) {
   }
   const preview = {
     kind: 'ccb',
-    productName: product.name || '',
+    productName: displayProductName(product),
     productCode: product.code || '',
     fields: values,
     before: sentenceBefore || edits.map(edit => edit.before).join(' / '),
@@ -396,29 +626,28 @@ function planCcbMetricsEdits(paragraphs, product) {
 export function planPerformanceEdits(paragraphs, product) {
   if (!product) return { edits: [], warnings: ['还没有选中风险指标行。'], preview: null, values: null };
   const classic = planClassicPerformanceEdits(paragraphs, product);
+  const unitNav = planUnitNavPerformanceEdits(paragraphs, product);
   const ccb = planCcbMetricsEdits(paragraphs, product);
-  const edits = [...classic.edits, ...ccb.edits];
+  const edits = [...classic.edits, ...unitNav.edits, ...ccb.edits];
   const warnings = [];
-  if (!classic.preview && classic.values && !classic.values.ready && !ccb.edits.length && !ccb.preview) {
-    /* classic incomplete is fine when CCB path applies */
-  }
-  if (ccb.warnings?.length && !ccb.edits.length && !ccb.unchanged && !classic.edits.length && !classic.unchanged) {
+  if (ccb.warnings?.length && !ccb.edits.length && !ccb.unchanged && !classic.edits.length && !classic.unchanged && !unitNav.edits.length && !unitNav.unchanged) {
     warnings.push(...ccb.warnings);
   }
-  if (!edits.length && !classic.unchanged && !ccb.unchanged && !classic.preview && !ccb.preview) {
+  if (!edits.length && !classic.unchanged && !unitNav.unchanged && !ccb.unchanged && !classic.preview && !unitNav.preview && !ccb.preview) {
     const classicMissing = classic.values && !classic.values.ready;
     if (classicMissing && ccb.values && !ccb.values.ready) {
       warnings.push(`风险指标缺字段，产品和建行零售表现都没有改。`);
-    } else if (!classic.preview && !ccb.preview) {
+    } else if (!classic.preview && !unitNav.preview && !ccb.preview) {
       warnings.push('一页通里没有找到可写入的产品表现/同策略表现句式。');
     }
   }
-  const preview = ccb.preview || classic.preview;
+  const preview = ccb.preview || classic.preview || unitNav.preview;
   const values = {
     classic: classic.values,
+    unitNav: unitNav.values,
     ccb: ccb.values,
   };
-  return { edits, warnings, preview, values, unchanged: !edits.length && Boolean(classic.unchanged || ccb.unchanged) };
+  return { edits, warnings, preview, values, unchanged: !edits.length && Boolean(classic.unchanged || unitNav.unchanged || ccb.unchanged) };
 }
 
 export function productsFromMatrix(matrix, { sheet = '', sheetIndex = 0, defaultEndDate = '' } = {}) {

@@ -4,12 +4,19 @@ import { buildElementWorkbook, buildManagerWorkbook, parseManagerWorkbook } from
 import {
   buildCcbMetricsValues,
   buildPerformanceValues,
+  buildUnitNavValues,
+  displayProductName,
   formatCcbSentence,
   formatPerformanceSentence,
+  formatUnitNavSentence,
   matchRiskProduct,
   metricsQueryFromParagraphs,
+  officialNameForProduct,
+  officialNameFromParagraphs,
+  officialProductName,
+  productCodeFromParagraphs,
 } from './performance.js';
-import { downloadName, readDocxParagraphs, reviewOnePager } from './review.js?v=36';
+import { downloadName, readDocxParagraphs, reviewOnePager } from './review.js?v=38';
 import { parseRiskMetricsWorkbook } from './risk-excel.js';
 import { applySalesRating } from './risk.js';
 import { binaryDocText, wordKind } from './word.js';
@@ -44,6 +51,9 @@ const state = {
   riskProductId: '',
   riskWarnings: [],
   metricsHint: '',
+  officialName: '',
+  onePagerCode: '',
+  previewKind: '',
   contracts: [],
   activeId: null,
   reviewedContractId: null,
@@ -768,22 +778,23 @@ function addOnePagers(files) {
   autoSelectRiskProduct().then(() => renderRiskExcel());
 }
 
-function shortProductLabel(name) {
-  return String(name || '')
-    .replace(/国泰海通|国泰君安/g, '')
-    .replace(/集合资产管理计划|资产管理计划/g, '')
-    .replace(/[（(].*$/, '')
-    .trim() || name || '（产品简称）';
+function previewProductName(product) {
+  const official = officialProductName(elementValue('产品名称')) || state.officialName || '';
+  return displayProductName({
+    ...product,
+    officialName: officialNameForProduct(official, product) || product?.name || '',
+  });
 }
 
 function performanceQuery() {
   const parts = [];
-  if (state.metricsHint) parts.push(state.metricsHint);
-  const fromElements = elementValue('产品名称');
+  const fromElements = officialProductName(elementValue('产品名称'));
   if (fromElements) parts.push(fromElements);
-  const code = activeContract()?.manual.code || '';
+  if (state.officialName) parts.push(state.officialName);
+  const code = activeContract()?.manual.code || state.onePagerCode || '';
   if (code) parts.push(code);
   parts.push(...state.onePagers.map(file => file.name));
+  if (state.metricsHint) parts.push(state.metricsHint);
   return parts.join(' ');
 }
 
@@ -793,15 +804,27 @@ function selectedRiskProduct() {
 
 async function refreshMetricsHint() {
   state.metricsHint = '';
+  state.officialName = '';
+  state.onePagerCode = '';
+  state.previewKind = '';
   const file = state.onePagers[0];
   if (!file || !/\.docx?$/i.test(file.name)) return;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (wordKind(bytes) !== 'docx') return;
     const paragraphs = await readDocxParagraphs(bytes);
+    state.officialName = officialNameFromParagraphs(paragraphs) || '';
+    state.onePagerCode = productCodeFromParagraphs(paragraphs) || '';
     state.metricsHint = metricsQueryFromParagraphs(paragraphs, '') || '';
+    const text = paragraphs.map(paragraph => paragraph.text || '').join('\n');
+    if (/产品截至/.test(text) && /累计增长率/.test(text)) state.previewKind = 'ccb';
+    else if (/最新累计净值/.test(text) && /最大回撤/.test(text)) state.previewKind = 'classic';
+    else if (/集合计划单位净值/.test(text) && /成立以来年化收益率/.test(text)) state.previewKind = 'unitNav';
   } catch {
     state.metricsHint = '';
+    state.officialName = '';
+    state.onePagerCode = '';
+    state.previewKind = '';
   }
 }
 
@@ -847,33 +870,49 @@ function renderRiskExcel() {
     : '<option value="">先上传 Excel</option>';
   const product = selectedRiskProduct();
   const classic = buildPerformanceValues(product);
+  const unitNav = buildUnitNavValues(product);
   const ccb = buildCcbMetricsValues(product);
-  if (product && (classic || ccb)) {
+  const fullName = previewProductName(product);
+  if (product && (classic || ccb || unitNav)) {
     preview.hidden = false;
     const blocks = [];
-    if (ccb && (ccb.unitNav || ccb.growth || ccb.annual || ccb.asOfSlash)) {
+    if (state.previewKind === 'ccb' && ccb && (ccb.unitNav || ccb.growth || ccb.annual || ccb.asOfSlash)) {
       blocks.push(`
         <div class="fields">
+          <div><span>产品名称</span><strong>${escapeHtml(fullName || '—')}</strong></div>
           <div><span>截至</span><strong>${escapeHtml(ccb.asOfChinese || ccb.asOfSlash || '—')}</strong></div>
+          <div><span>成立日</span><strong>${escapeHtml(classic?.inception || '—')}</strong></div>
           <div><span>单位净值</span><strong>${escapeHtml(ccb.unitNav || '—')}</strong></div>
           <div><span>累计增长率</span><strong>${escapeHtml(ccb.growth ? `${ccb.growth}%` : '—')}</strong></div>
           <div><span>年化收益</span><strong>${escapeHtml(ccb.annual ? `${ccb.annual}%` : '—')}</strong></div>
         </div>
-        <p class="sentence">建行零售预览：${escapeHtml(ccb.ready ? formatCcbSentence(shortProductLabel(product.name), ccb) : '（缺字段，见下方提示）')}</p>
+        <p class="sentence">建行零售预览：${escapeHtml(ccb.ready ? formatCcbSentence(fullName, ccb) : '（缺字段，见下方提示）')}</p>
       `);
     }
-    if (classic?.ready) {
+    if ((state.previewKind === 'unitNav' || (!state.previewKind && !classic?.ready)) && unitNav?.ready) {
       blocks.push(`
         <div class="fields">
+          <div><span>产品名称</span><strong>${escapeHtml(fullName || '—')}</strong></div>
+          <div><span>成立日</span><strong>${escapeHtml(unitNav.inception)}</strong></div>
+          <div><span>单位净值</span><strong>${escapeHtml(unitNav.unitNav)}</strong></div>
+          <div><span>年化收益</span><strong>${escapeHtml(unitNav.annualReturn)}%</strong></div>
+          <div><span>截至</span><strong>${escapeHtml(unitNav.asOfSlash || ccb?.asOfSlash || '—')}</strong></div>
+        </div>
+        <p class="sentence">产品表现预览：${escapeHtml(formatUnitNavSentence(fullName, unitNav))}</p>
+      `);
+    } else if (state.previewKind !== 'ccb' && state.previewKind !== 'unitNav' && classic?.ready) {
+      blocks.push(`
+        <div class="fields">
+          <div><span>产品名称</span><strong>${escapeHtml(fullName || '—')}</strong></div>
           <div><span>成立日</span><strong>${escapeHtml(classic.inception)}</strong></div>
           <div><span>累计净值</span><strong>${escapeHtml(classic.nav)}</strong></div>
           <div><span>年化收益</span><strong>${escapeHtml(classic.annualReturn)}%</strong></div>
           <div><span>最大回撤</span><strong>${escapeHtml(classic.maxDrawdown)}%</strong></div>
         </div>
-        <p class="sentence">产品表现预览：${escapeHtml(formatPerformanceSentence(shortProductLabel(product.name), classic))}</p>
+        <p class="sentence">产品表现预览：${escapeHtml(formatPerformanceSentence(fullName, classic))}</p>
       `);
     }
-    blocks.push('<p class="lede" style="margin:8px 0 0">写入时保留原文产品简称/句式，日期与数值做成 Word 修订；建行零售还会改表内累计增长率、年化收益和「数据截至」。</p>');
+    blocks.push('<p class="lede" style="margin:8px 0 0">写入时使用合同/一页通产品全称，日期与数值做成 Word 修订；建行零售还会改表内累计增长率、年化收益和「数据截至」。</p>');
     preview.innerHTML = blocks.join('');
     if (!blocks.length) preview.hidden = true;
   } else {
@@ -1139,7 +1178,9 @@ async function runReview() {
           elementRisk: elementValue('产品风险等级'),
           elements,
           productCode: activeContract()?.manual.code || '',
-          performanceProduct: selectedRiskProduct(),
+          performanceProduct: selectedRiskProduct()
+            ? { ...selectedRiskProduct(), officialName: previewProductName(selectedRiskProduct()) }
+            : null,
         }));
       } catch (error) {
         results.push({
