@@ -215,6 +215,63 @@ if (fuxingXlsPath && existsSync(fuxingDoc)) {
   check(fuxingOut.some(paragraph => paragraph.text.includes('截至2026/12/15')), '写出结束日期 2026/12/15');
   check(fuxingOut.some(paragraph => paragraph.text.includes('截至2026年6月末')), '公司规模截至日保持原样');
   check(!fuxingOut.some(paragraph => /17个月1号/.test(paragraph.text) && /成立于/.test(paragraph.text)), '产品表现不再沿用 17个月1号');
+  check(!fuxingOut.some(paragraph => /17个月1号/.test(paragraph.text)), '全文不再留 17个月1号模板名');
+
+  const renamedOnly = await reviewOnePager({
+    bytes: new Uint8Array(readFileSync(fuxingDoc)),
+    fileName: '【一页通  202612】国泰君安福星君享（信用优享）12个月3号 (1).docx',
+    variant: 'ccb',
+    records: [],
+    asOf: AS_OF,
+    companyBytes: read('assets/company-introduction-ccb.docx'),
+    elements: [{ label: '产品名称', value: `${official}（产品代码：957030）` }],
+    productCode: '957030',
+  });
+  const renamedParas = await readDocxParagraphs(renamedOnly.bytes);
+  check(renamedParas.some(paragraph => paragraph.text.includes(`Ø${official}成立于`)), '不上传 Excel 时产品表现也改成当前全称');
+  check(!renamedParas.some(paragraph => /17个月1号/.test(paragraph.text)), '不上传 Excel 时全文去掉旧模板名');
+  check(renamedParas.some(paragraph => paragraph.text.includes('成立于2025/07/08') && paragraph.text.includes('1.0446')), '不上传 Excel 时不改模板里的旧表现数字');
+
+  const wrong = matchRiskProduct(fuxingBook.products, '957155');
+  const guarded = await reviewOnePager({
+    bytes: new Uint8Array(readFileSync(fuxingDoc)),
+    fileName: '【一页通  202612】国泰君安福星君享（信用优享）12个月3号 (1).docx',
+    variant: 'ccb',
+    records: [],
+    asOf: AS_OF,
+    companyBytes: read('assets/company-introduction-ccb.docx'),
+    elements: [{ label: '产品名称', value: `${official}（产品代码：957030）` }],
+    productCode: '957030',
+    performanceProduct: wrong,
+  });
+  const guardedParas = await readDocxParagraphs(guarded.bytes);
+  check(!guardedParas.some(paragraph => paragraph.text.includes('1.0351') || paragraph.text.includes('2025/07/25')), '错配的 18个月7号行不会覆盖当前产品表现');
+  check(guarded.warnings.some(text => /不一致/.test(text)), '错配产品行会提示没有覆盖');
+
+  const filled = await reviewOnePager({
+    bytes: new Uint8Array(readFileSync(fuxingDoc)),
+    fileName: 'fuxing.docx',
+    variant: 'ccb',
+    records: [],
+    asOf: AS_OF,
+    companyBytes: read('assets/company-introduction-ccb.docx'),
+    elements: [{ label: '产品名称', value: `${official}（产品代码：957030）` }],
+    productCode: '957030',
+    performanceProduct: matched,
+  });
+  const again = await reviewOnePager({
+    bytes: filled.bytes,
+    fileName: 'fuxing-again.docx',
+    variant: 'ccb',
+    records: [],
+    asOf: AS_OF,
+    companyBytes: read('assets/company-introduction-ccb.docx'),
+    elements: [{ label: '产品名称', value: `${official}（产品代码：957030）` }],
+    productCode: '957030',
+    performanceProduct: matched,
+  });
+  const againParas = await readDocxParagraphs(again.bytes);
+  check(againParas.some(paragraph => paragraph.text.includes('成立于2025/01/10') && paragraph.text.includes('集合计划单位净值为1.0259元') && paragraph.text.includes('成立以来年化收益率2.78%')), '再次核对仍保留 Excel 新值，不被旧稿数字盖回');
 }
 
 if (failed) {

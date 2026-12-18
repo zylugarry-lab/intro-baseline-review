@@ -143,6 +143,35 @@ function productTitle(value) {
   return String(value || '').split('\n')[0].replace(/[（(]\s*产品代码[：:][^）)]*[）)]/g, '').trim();
 }
 
+const LEGAL_PRODUCT_NAME = /国泰(?:君安|海通)[^，。；\n]{2,60}?集合资产管理计划/g;
+
+/** Replace leftover template legal names. Keep comparable-strategy names that are not the current product. */
+export function planProductNameSweep(paragraphs, officialName, keepNames = []) {
+  const target = productTitle(officialName);
+  if (!target) return { edits: [], labels: [] };
+  const keep = new Set([compact(target), ...keepNames.map(name => compact(productTitle(name))).filter(Boolean)]);
+  const edits = [];
+  for (const paragraph of paragraphs || []) {
+    const text = paragraph.text || '';
+    if (!text.includes('集合资产管理计划')) continue;
+    LEGAL_PRODUCT_NAME.lastIndex = 0;
+    let match;
+    while ((match = LEGAL_PRODUCT_NAME.exec(text))) {
+      const found = match[0];
+      if (keep.has(compact(found))) continue;
+      edits.push({
+        paragraphId: paragraph.id,
+        start: match.index,
+        before: found,
+        after: target,
+        label: '产品名称',
+        source: 'element',
+      });
+    }
+  }
+  return { edits, labels: edits.length ? ['产品名称'] : [] };
+}
+
 function isCoverName(text) {
   const value = text.replace(/\s+/g, '');
   if (!value || value.length > 60) return false;

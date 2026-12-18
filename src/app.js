@@ -15,8 +15,9 @@ import {
   officialNameFromParagraphs,
   officialProductName,
   productCodeFromParagraphs,
+  productFitsCurrent,
 } from './performance.js';
-import { downloadName, readDocxParagraphs, reviewOnePager } from './review.js?v=38';
+import { downloadName, readDocxParagraphs, reviewOnePager } from './review.js?v=39';
 import { parseRiskMetricsWorkbook } from './risk-excel.js';
 import { applySalesRating } from './risk.js';
 import { binaryDocText, wordKind } from './word.js';
@@ -1178,9 +1179,18 @@ async function runReview() {
           elementRisk: elementValue('产品风险等级'),
           elements,
           productCode: activeContract()?.manual.code || '',
-          performanceProduct: selectedRiskProduct()
-            ? { ...selectedRiskProduct(), officialName: previewProductName(selectedRiskProduct()) }
-            : null,
+          performanceProduct: (() => {
+            const selected = selectedRiskProduct();
+            if (!selected) return null;
+            const official = officialProductName(elementValue('产品名称')) || state.officialName || '';
+            const code = activeContract()?.manual.code || state.onePagerCode || '';
+            const current = productFitsCurrent(selected, official, code)
+              ? selected
+              : matchRiskProduct(state.riskProducts, [official, code, performanceQuery()].filter(Boolean).join(' '));
+            if (!current) return null;
+            if (!productFitsCurrent(current, official, code) && state.previewKind !== 'ccb') return null;
+            return { ...current, officialName: previewProductName(current) };
+          })(),
         }));
       } catch (error) {
         results.push({

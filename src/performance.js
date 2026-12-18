@@ -166,6 +166,29 @@ export function officialNameFromParagraphs(paragraphs) {
   return '';
 }
 
+export function productFitsCurrent(product, officialName, code = '') {
+  if (!product) return false;
+  const official = officialProductName(officialName);
+  if (official && officialNameForProduct(official, product)) return true;
+  const currentCode = String(code || '').trim();
+  if (currentCode && product.code && product.code === currentCode) return true;
+  if (official || (currentCode && product.code)) return false;
+  return true;
+}
+
+export function isComparableStrategyProduct(paragraphs, product) {
+  if (!product) return false;
+  const hay = `${product.code || ''} ${product.name || ''}`.normalize('NFKC').toUpperCase();
+  for (const paragraph of paragraphs || []) {
+    const label = String(paragraph.text || '').match(/([^\s，,。；;]{4,40})产品截至/)?.[1];
+    if (!label) continue;
+    const needle = label.normalize('NFKC').toUpperCase();
+    if (hay.includes(needle) || needle.includes(hay.trim())) return true;
+    if (productTokens(label).some(token => hay.includes(String(token).toUpperCase()))) return true;
+  }
+  return false;
+}
+
 export function productCodeFromParagraphs(paragraphs) {
   for (const paragraph of paragraphs || []) {
     const match = String(paragraph.text || '').match(/产品代码[（(：:\s]*([A-Za-z0-9]{4,8})/);
@@ -365,12 +388,13 @@ export function displayProductName(product) {
   return official || officialProductName(product?.name || '') || product?.name || '';
 }
 
-function prefixWithOfficialName(prefix, product) {
-  const official = officialNameForProduct(product?.officialName, product);
+function prefixWithOfficialName(prefix, product, { always = false } = {}) {
+  const official = officialNameForProduct(product?.officialName, product)
+    || (always ? officialProductName(product?.officialName || '') : '');
   if (!official) return prefix;
   const bullet = String(prefix || '').match(/^[Øø]\s*/)?.[0] || '';
   const current = String(prefix || '').slice(bullet.length).trim();
-  if (!current || /集合资产管理计划|资产管理计划/.test(current) || current === official) return `${bullet}${official}`;
+  if (always || !current || /集合资产管理计划|资产管理计划/.test(current) || current === official) return `${bullet}${official}`;
   return prefix;
 }
 
@@ -412,7 +436,7 @@ function planClassicPerformanceEdits(paragraphs, product) {
   if (!paragraph) return { edits: [], warnings: [], preview: null, values };
   const match = paragraph.text.match(CLASSIC_PATTERN);
   if (!match) return { edits: [], warnings: [], preview: null, values };
-  const prefix = prefixWithOfficialName(paragraph.text.slice(0, match.index), product);
+  const prefix = prefixWithOfficialName(paragraph.text.slice(0, match.index), product, { always: true });
   const afterFull = formatPerformanceSentence(prefix, values);
   const before = match[0];
   const nextChunk = afterFull.slice(prefix.length);
@@ -483,7 +507,7 @@ function planUnitNavPerformanceEdits(paragraphs, product) {
   const match = paragraph.text.match(UNIT_NAV_PATTERN);
   if (!match) return { edits: [], warnings: [], preview: null, values };
   const originalPrefix = paragraph.text.slice(0, match.index);
-  const prefix = prefixWithOfficialName(originalPrefix, product);
+  const prefix = prefixWithOfficialName(originalPrefix, product, { always: true });
   const nextChunk = formatUnitNavSentence(prefix, values).slice(prefix.length);
   const after = `${prefix}${nextChunk}${paragraph.text.slice(match.index + match[0].length)}`;
   const preview = {
