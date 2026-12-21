@@ -1,5 +1,5 @@
 import { companySections, selectVariant, COMPANY_LABELS } from './company.js?v=37';
-import { composeElements, extractCore } from './elements.js?v=43';
+import { composeElements, extractCore, fillPerformanceFee, performanceFeeTier } from './elements.js?v=44';
 import { buildElementWorkbook, buildManagerWorkbook, parseManagerWorkbook } from './excel.js';
 import {
   buildCcbMetricsValues,
@@ -169,6 +169,8 @@ function elementPayload() {
       notes: contract.notes,
       posterDate: contract.posterDate || '',
       posterWindow: contract.posterWindow || '',
+      perfOriginal: contract.perfOriginal || '',
+      perfParams: contract.perfParams || { R1: '', R2: '', F1: '', F2: '' },
     })),
   };
 }
@@ -656,6 +658,41 @@ function applyGeneratedRows() {
   refreshContract(activeContract());
 }
 
+function emptyPerfParams() {
+  return { R1: '', R2: '', F1: '', F2: '' };
+}
+
+function ensurePerfState(contract) {
+  if (!contract) return;
+  const row = contract.rows.find(item => item.label === '业绩报酬');
+  contract.perfParams = { ...emptyPerfParams(), ...(contract.perfParams || {}) };
+  if (!String(contract.perfOriginal || '').trim()) {
+    contract.perfOriginal = perfParamsFilled(contract.perfParams) ? String(contract.perfOriginal || '') : (row?.value || '');
+  }
+}
+
+function perfParamsFilled(params) {
+  return ['R1', 'R2', 'F1', 'F2'].some(key => String(params?.[key] || '').trim());
+}
+
+function applyPerfFill(contract) {
+  ensurePerfState(contract);
+  const row = contract.rows.find(item => item.label === '业绩报酬');
+  if (!row) return;
+  row.value = fillPerformanceFee(contract.perfOriginal, contract.perfParams);
+  const area = $('element-table')?.querySelector('[data-element="业绩报酬"]');
+  if (area) area.value = row.value;
+}
+
+function perfParamControls(contract) {
+  ensurePerfState(contract);
+  const tier = performanceFeeTier(contract.perfOriginal);
+  if (!tier) return '';
+  const keys = tier === 'two' ? ['R1', 'R2', 'F1', 'F2'] : ['R1', 'F1'];
+  return `<div class="perf-fee-params" data-perf-tier="${tier}">${keys.map(key => `
+    <label>${key}<input data-perf-param="${key}" type="text" autocomplete="off" value="${escapeHtml(contract.perfParams[key] || '')}"></label>`).join('')}</div>`;
+}
+
 function renderElements() {
   const panel = $('element-panel');
   panel.hidden = state.contracts.length === 0;
@@ -669,6 +706,8 @@ function renderElements() {
       <button type="button" class="text-button" data-remove-contract="${escapeHtml(contract.id)}">移除</button>
     </div>`).join('');
   if (!active) return;
+  ensurePerfState(active);
+  if (perfParamsFilled(active.perfParams)) applyPerfFill(active);
   $('product-code').value = active.manual.code || '';
   $('sales-risk').value = active.manual.salesCode || '';
   $('risk-channel-note').textContent = state.variant === 'ccb'
@@ -679,7 +718,7 @@ function renderElements() {
   $('element-table').innerHTML = `<table class="element-table"><tbody>${active.rows.map(row => `
     <tr>
       <th>${escapeHtml(row.label)}</th>
-      <td><textarea data-element="${escapeHtml(row.label)}" rows="${tall.has(row.label) ? 4 : 2}">${escapeHtml(row.value)}</textarea></td>
+      <td><textarea data-element="${escapeHtml(row.label)}" rows="${tall.has(row.label) ? 4 : 2}">${escapeHtml(row.value)}</textarea>${row.label === '业绩报酬' ? perfParamControls(active) : ''}</td>
     </tr>`).join('')}</tbody></table>`;
   renderOnePagers();
   renderPoster();
@@ -702,7 +741,10 @@ function restoreElements(saved) {
     notes: Array.isArray(contract.notes) ? contract.notes : [],
     posterDate: contract.posterDate || '',
     posterWindow: contract.posterWindow || '',
+    perfOriginal: typeof contract.perfOriginal === 'string' ? contract.perfOriginal : undefined,
+    perfParams: { ...emptyPerfParams(), ...(contract.perfParams || {}) },
   }));
+  for (const contract of state.contracts) ensurePerfState(contract);
   const active = state.contracts.find(contract => contract.id === saved?.activeId) || state.contracts[0];
   if (active) activateContract(active.id);
   renderElements();
@@ -741,8 +783,11 @@ async function readContracts(files) {
         posterDate: '',
         posterWindow: '',
         rows: [],
+        perfOriginal: '',
+        perfParams: emptyPerfParams(),
       };
       contract.rows = composeElements(core, { ...contract.manual, channel: channel(), perfMode: 'auto' }).map(([label, value]) => ({ label, value }));
+      contract.perfOriginal = contract.rows.find(row => row.label === '业绩报酬')?.value || '';
       state.contracts.push(contract);
       activateContract(contract.id);
     } catch (error) {
@@ -1438,9 +1483,38 @@ function bind() {
     saveBlob(bytes, fileName, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   });
   $('element-table').addEventListener('input', event => {
+    const param = event.target?.dataset?.perfParam;
+    if (param) {
+      const contract = activeContract();
+      if (!contract) return;
+      ensurePerfState(contract);
+      contract.perfParams[param] = event.target.value;
+      applyPerfFill(contract);
+      renderOnePagers();
+      renderPoster();
+      scheduleSave();
+      return;
+    }
     const label = event.target?.dataset?.element;
     if (!label) return;
     setElementValue(label, event.target.value);
+    if (label === '业绩报酬') {
+      const contract = activeContract();
+      if (contract) {
+        ensurePerfState(contract);
+        if (!perfParamsFilled(contract.perfParams)) {
+          contract.perfOriginal = event.target.value;
+          const next = perfParamControls(contract);
+          const current = $('element-table').querySelector('.perf-fee-params');
+          if (current && current.outerHTML !== next) {
+            if (next) current.outerHTML = next;
+            else current.remove();
+          } else if (!current && next) {
+            event.target.insertAdjacentHTML('afterend', next);
+          }
+        }
+      }
+    }
     if (label === '产品名称') {
       state.nameTouched = true;
       const contract = activeContract();

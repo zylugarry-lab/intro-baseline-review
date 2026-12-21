@@ -9,7 +9,7 @@ import { textDiff } from '../src/diff.js';
 import { applyParagraphEdits } from '../src/revise.js';
 import { collectParagraphs, parseXml, visibleText } from '../src/xml.js';
 import { planRiskEdits, parseRiskStatement } from '../src/risk.js';
-import { composeElements, contractManagerNames, extractCore } from '../src/elements.js';
+import { composeElements, contractManagerNames, extractCore, fillPerformanceFee, performanceFeeTier } from '../src/elements.js';
 import { planCoverNameEdits, planElementEdits, planProductCodeEdits } from '../src/element-review.js';
 import { planManagerEdits } from '../src/managers.js';
 import { planLockEdits } from '../src/lock.js';
@@ -421,6 +421,57 @@ const plainEnds = composeElements(extractCore([
 check(plainEnds.includes("当R≤R'时") && plainEnds.includes("当R＞R'时") && plainEnds.includes('提取60%') && plainEnds.endsWith(feeEnding), '两端超额计提保持两端结构');
 check(!plainEnds.includes('1）当R≤R1时') && !plainEnds.includes('R1＜R≤R2'), '两端条款不被拆成三段标准');
 check(Object.fromEntries(composeElements(extractCore('集合计划的基本情况\n名称：年华测试集合资产管理计划\n类型：固定收益类\n存续期限\n本集合计划存续期限为自成立之日起满3年（可展期）。\n开放期：每月开放。\n管理费率：0.7%。\n风险评级评价为中风险（R3）'), { channel: 'house' }))['存续期'] === '本集合计划存续期限为自成立之日起满3年（可展期）。', '满3年存续期写全句');
+
+const twoTierFee = `业绩报酬计提标准为：
+1）当R≤R1时，本集合计划不提取业绩报酬；
+2）当R1＜R≤R2时，对年化收益率大于R1且不高于R2的收益部分提取F1比例的业绩报酬，即E=K×（R-R1）×F1×(T÷365)；
+3）当R＞R2时，对年化收益率高于R2的收益部分提取F2的业绩报酬及对年华收益率大于R1且不高于R2的收益部分提取F1的业绩报酬，即E=K×[(R-R2)×F2+（R2-R1）×F1]×（T÷365）
+本集合计划对投资者每笔份额的持有期年化收益率超过业绩报酬计提基准的部分提取40%的业绩报酬。
+业绩报酬计提标准以公告为准。业绩报酬计提日为计划分红登记日、投资者退出日和计划终止日。业绩报酬计提基准不构成收益承诺，实际收益可能低于该业绩报酬计提基准。`;
+const singleTierFee = `业绩报酬计提标准为：
+1）当R≤R1时，本集合计划不提取业绩报酬；
+2）当R＞R1时，对年化收益率大于R1的收益部分提取F1比例的业绩报酬，即E=K×（R-R1）×F1×(T÷365)
+本集合计划对投资者每笔份额的持有期年化收益率超过业绩报酬计提基准的部分提取F1的业绩报酬。
+业绩报酬计提标准以公告为准。业绩报酬计提日为计划分红登记日、投资者退出日和计划终止日。业绩报酬计提基准不构成收益承诺，实际收益可能低于该业绩报酬计提基准。`;
+check(performanceFeeTier(twoTierFee) === 'two', '公式里出现 R2 或 F2 时按两档计提');
+check(performanceFeeTier(singleTierFee) === 'single', '只有 R1 和 F1 时按单档计提');
+check(performanceFeeTier('本集合计划不收取业绩报酬。') === '', '没有计提符号时不按单档或两档');
+check(performanceFeeTier("当R≤R'时，提取60%") === '', '两端 R’ 公式不按 R1/F1 单档');
+const twoFilled = fillPerformanceFee(twoTierFee, { R1: '2.3%', R2: '2.55%', F1: '5%', F2: '50%' });
+check(twoFilled.includes('当R≤2.3%时') && twoFilled.includes('当2.3%＜R≤2.55%时') && twoFilled.includes('提取5%比例') && twoFilled.includes('提取50%的业绩报酬') && twoFilled.includes('E=K×[(R-2.55%)×50%+（2.55%-2.3%）×5%]×（T÷365）'), '两档参数写入业绩报酬原文');
+check(twoFilled.includes('年华收益率') && twoFilled.includes('E=K×（R-2.3%）×5%×(T÷365)') && !twoFilled.includes('R1') && !twoFilled.includes('R2') && !twoFilled.includes('F1') && !twoFilled.includes('F2'), '替换时保留抽取原文用词，且不改动单独的 R、K、T、E');
+check(fillPerformanceFee(twoTierFee, { R1: '2.3%', F1: '5%' }).includes('当R≤2.3%时') && fillPerformanceFee(twoTierFee, { R1: '2.3%', F1: '5%' }).includes('R2') && fillPerformanceFee(twoTierFee, { R1: '2.3%', F1: '5%' }).includes('F2'), '空着的参数保留原来的符号');
+check(fillPerformanceFee(twoTierFee, { R1: '3%', R2: '4%', F1: '10%', F2: '20%' }).includes('当R≤3%时') && !fillPerformanceFee(twoTierFee, { R1: '3%', R2: '4%', F1: '10%', F2: '20%' }).includes('2.3%'), '改参数时从原文重新代入');
+check(!fillPerformanceFee(twoFilled, { R1: '3%', R2: '4%', F1: '10%', F2: '20%' }).includes('当R≤3%时'), '已经代入数字的文本不能再当原文用');
+check(fillPerformanceFee(twoTierFee, { R1: '3%', R2: '4%', F1: '10%', F2: '20%' }).includes('×20%'), '改参数后按新数字重写');
+check(fillPerformanceFee(twoTierFee, {}) === twoTierFee, '参数都空时业绩报酬保持抽取原文');
+const slashFee = '提取比例为F1/F2，基准为R1、R2。';
+check(fillPerformanceFee(slashFee, { R1: '2%', R2: '3%', F1: '10%', F2: '20%' }) === '提取比例为10%/20%，基准为2%、3%。', '先替换 F1/F2，再替换单独的 F1、F2');
+const singleFilled = fillPerformanceFee(singleTierFee, { R1: '3.5%', F1: '20%' });
+check(performanceFeeTier(singleTierFee) === 'single' && singleFilled.includes('当R≤3.5%时') && singleFilled.includes('提取20%比例') && singleFilled.includes('提取20%的业绩报酬') && singleFilled.includes('E=K×（R-3.5%）×20%×(T÷365)') && !singleFilled.includes('R1') && !singleFilled.includes('F1'), '单档只把 R1 和 F1 写入原文');
+check(singleFilled.includes('当R＞3.5%时') && singleFilled.includes('E=K×'), '单档替换后仍保留单独的 R、K');
+const feeRows = [
+  ...elementRows,
+  cell('n', '业绩报酬计提基准', 'facts', 5, 0), cell('o', '旧的业绩报酬', 'facts', 5, 1),
+];
+const filledFeePlan = planElementEdits(feeRows, [{ label: '业绩报酬', value: twoFilled }]);
+check(filledFeePlan.edits.some(edit => edit.before === '旧的业绩报酬' && edit.after === twoFilled && edit.after.includes('2.3%') && edit.after.includes('50%')), '填好的业绩报酬数字进入一页通要素修订');
+
+const samplePager = '/cursor/stores/bc-b08ad689-1d87-4845-ade2-9de5031d077a/uploads/【一页通  202612】国泰君安福星君享（信用优享）12个月3号 (1).docx';
+if (existsSync(samplePager)) {
+  const feeWord = await reviewOnePager({
+    bytes: new Uint8Array(readFileSync(samplePager)),
+    fileName: '福星一页通.docx',
+    variant: 'general', records: [], asOf: AS_OF,
+    companyBytes: read('assets/company-introduction-general.docx'),
+    elements: [{ label: '业绩报酬', value: twoFilled }],
+  });
+  const feeXml = await JSZip.loadAsync(feeWord.bytes).then(zip => zip.file('word/document.xml').async('string'));
+  const feeParagraphs = await visibleParagraphs(feeWord.bytes);
+  check(feeWord.elementLabels.includes('业绩报酬'), '一页通按当前业绩报酬改要素表');
+  check(feeParagraphs.some(paragraph => paragraph.text.includes('当R≤2.3%时') && paragraph.text.includes('提取50%的业绩报酬')), '修订后的一页通写出填入的计提数字');
+  check(feeXml.includes('<w:ins') && feeXml.includes('<w:del'), '业绩报酬写入仍保留 Word 修订痕迹');
+}
 
 const codeLine = planProductCodeEdits([
   { id: 'c', part: 'word/document.xml', text: '产品代码：953794' },

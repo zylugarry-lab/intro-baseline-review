@@ -133,6 +133,46 @@ function performanceText(core, manual) {
   return withPerformanceStandard(text);
 }
 
+function feeParamValue(params, key) {
+  return String(params?.[key] ?? params?.[key.toLowerCase()] ?? "").trim();
+}
+
+function feeSymbolPattern() {
+  return /(^|[^A-Za-z0-9])(F1\/F2|R2|R1|F2|F1)(?![A-Za-z0-9])/g;
+}
+
+function hasFeeSymbol(text, symbol) {
+  const pattern = new RegExp(`(^|[^A-Za-z0-9])${symbol.replace("/", "\\/")}(?![A-Za-z0-9])`);
+  return pattern.test(String(text || ""));
+}
+
+/** Two-tier when the extracted formula still has R2 and/or F2. Single-tier otherwise, if R1 or F1 remain. */
+export function performanceFeeTier(text) {
+  const source = String(text || "");
+  if (hasFeeSymbol(source, "R2") || hasFeeSymbol(source, "F2") || hasFeeSymbol(source, "F1/F2")) return "two";
+  if (hasFeeSymbol(source, "R1") || hasFeeSymbol(source, "F1")) return "single";
+  return "";
+}
+
+/** Substitute filled R1/R2/F1/F2 into the original extracted 业绩报酬 text. Empty inputs keep the symbols. */
+export function fillPerformanceFee(original, params = {}) {
+  const values = {
+    R1: feeParamValue(params, "R1"),
+    R2: feeParamValue(params, "R2"),
+    F1: feeParamValue(params, "F1"),
+    F2: feeParamValue(params, "F2"),
+  };
+  return String(original || "").replace(feeSymbolPattern(), (match, prefix, symbol) => {
+    if (symbol === "F1/F2") {
+      if (values.F1 && values.F2) return `${prefix}${values.F1}/${values.F2}`;
+      if (values.F1) return `${prefix}${values.F1}/F2`;
+      if (values.F2) return `${prefix}F1/${values.F2}`;
+      return match;
+    }
+    return values[symbol] ? `${prefix}${values[symbol]}` : match;
+  });
+}
+
 function riskText(core, channel, salesCode) {
   const code = core.risk?.code || "";
   const word = core.risk?.word || (code ? RISK_WORD[code] : "");
