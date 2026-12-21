@@ -57,12 +57,21 @@ export function composeElements(core, manual) {
     ["参与/退出费率", participate],
     ["首参金额", first],
     ["产品费率", productFee],
-    ["业绩报酬", performanceText(core, manual)],
+    ["业绩报酬", withoutTierFillPrompt(performanceText(core, manual))],
     ["产品风险等级", riskText(core, manual.channel, manual.salesCode)],
   ];
 }
 
 const NO_PERFORMANCE_FEE = "本集合计划不收取业绩报酬。";
+const TIER_FILL_PROMPT = "业绩报酬为阶梯计提。合同未写明两档基准，请在下方填写两个计提基准和两个提取比例。";
+
+export function withoutTierFillPrompt(text) {
+  return String(text || "")
+    .split(TIER_FILL_PROMPT).join("")
+    .replace(/\n{2,}/g, "\n")
+    .trim();
+}
+
 const PERFORMANCE_FEE_NOTE = "业绩报酬计提标准以公告为准。业绩报酬计提日为计划分红登记日、投资者退出日和计划终止日。业绩报酬计提基准不构成收益承诺，实际收益可能低于该业绩报酬计提基准。";
 const PERFORMANCE_FEE_STANDARD = `业绩报酬计提标准为：
 1）当R≤R1时，本集合计划不提取业绩报酬；
@@ -121,7 +130,7 @@ function performanceText(core, manual) {
     const r1 = num(manual.r1 || p.r1);
     const r2 = num(manual.r2 || p.r2);
     text = !b1 || !b2 || !r1 || !r2
-      ? "业绩报酬为阶梯计提。合同未写明两档基准，请在下方填写两个计提基准和两个提取比例。"
+      ? ""
       : withPerformanceNote(`当年化收益率≤${b1}%时，不提取；当${b1}%＜年化收益率≤${b2}%时，对年化收益率大于${b1}%且不高于${b2}%的收益部分提取${r1}%比例的业绩报酬；当年化收益率＞${b2}%时，对年化收益率高于${b2}%的收益部分提取${r2}%的业绩报酬，及对年化收益率大于${b1}%且不高于${b2}%的收益部分提取${r1}%的业绩报酬。`);
   } else {
     const benchmark = num(manual.b1 || p.benchmark);

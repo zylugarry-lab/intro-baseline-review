@@ -9,7 +9,7 @@ import { textDiff } from '../src/diff.js';
 import { applyParagraphEdits } from '../src/revise.js';
 import { collectParagraphs, parseXml, visibleText } from '../src/xml.js';
 import { planRiskEdits, parseRiskStatement } from '../src/risk.js';
-import { composeElements, contractManagerNames, extractCore, fillPerformanceFee, performanceFeeTier } from '../src/elements.js';
+import { composeElements, contractManagerNames, extractCore, fillPerformanceFee, performanceFeeTier, withoutTierFillPrompt } from '../src/elements.js';
 import { planCoverNameEdits, planElementEdits, planProductCodeEdits } from '../src/element-review.js';
 import { planManagerEdits } from '../src/managers.js';
 import { planLockEdits } from '../src/lock.js';
@@ -359,6 +359,10 @@ const excessFee = composeElements(extractCore("6、业绩报酬\nR≤max(0,R’)
 check(excessFee.startsWith("当R≤max(0,R')时，本集合计划不提取业绩报酬；当R＞max(0,R')时，对超过部分提取20%的业绩报酬") && !excessFee.includes("1）当R≤R1时") && excessFee.endsWith(feeEnding), "超过计提基准只提取一档20%，不写三段标准");
 const announcedFee = composeElements(extractCore("业绩报酬\n业绩报酬计提基准以管理人公告为准。"), { channel: "house" }).find(row => row[0] === "业绩报酬")[1];
 check(announcedFee.includes("1）当R≤R1时，本集合计划不提取业绩报酬；") && !announcedFee.includes("业绩报酬计提基准以管理人公告为准") && announcedFee.endsWith(feeEnding), "只有公告基准时，不再写以管理人公告为准，结尾仍是计提标准以公告为准这段");
+const incompleteTierFee = composeElements(extractCore("业绩报酬\n当R≤R1时不提取。当R1＜R≤R2时提取5%。当R＞R2时提取50%。"), { channel: "house" }).find(row => row[0] === "业绩报酬")[1];
+const tierPrompt = "业绩报酬为阶梯计提。合同未写明两档基准，请在下方填写两个计提基准和两个提取比例。";
+check(incompleteTierFee.includes("1）当R≤R1时") && incompleteTierFee.endsWith(feeEnding) && !incompleteTierFee.includes(tierPrompt), "两档基准未写全时不再提示手填阶梯基准");
+check(!withoutTierFillPrompt(`${incompleteTierFee}\n${tierPrompt}`).includes(tierPrompt), "旧稿里的阶梯手填提示也会去掉");
 
 const cyclePerfBlock = [
   'R为每个运作周期的年化收益率；',

@@ -1,5 +1,5 @@
 import { companySections, selectVariant, COMPANY_LABELS } from './company.js?v=37';
-import { composeElements, extractCore, fillPerformanceFee, performanceFeeTier } from './elements.js?v=44';
+import { composeElements, extractCore, fillPerformanceFee, performanceFeeTier, withoutTierFillPrompt } from './elements.js?v=45';
 import { buildElementWorkbook, buildManagerWorkbook, parseManagerWorkbook } from './excel.js';
 import {
   buildCcbMetricsValues,
@@ -669,6 +669,8 @@ function ensurePerfState(contract) {
   if (!String(contract.perfOriginal || '').trim()) {
     contract.perfOriginal = perfParamsFilled(contract.perfParams) ? String(contract.perfOriginal || '') : (row?.value || '');
   }
+  contract.perfOriginal = withoutTierFillPrompt(contract.perfOriginal);
+  if (row) row.value = withoutTierFillPrompt(row.value);
 }
 
 function perfParamsFilled(params) {
