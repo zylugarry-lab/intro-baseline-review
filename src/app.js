@@ -1,5 +1,5 @@
 import { companySections, selectVariant, COMPANY_LABELS } from './company.js?v=37';
-import { composeElements, extractCore, fillPerformanceFee, performanceFeeTier, withoutTierFillPrompt } from './elements.js?v=45';
+import { composeElements, extractCore, fillPerformanceFee, performanceFeeTier, withoutTierFillPrompt } from './elements.js?v=46';
 import { buildElementWorkbook, buildManagerWorkbook, parseManagerWorkbook } from './excel.js';
 import {
   buildCcbMetricsValues,
@@ -170,7 +170,7 @@ function elementPayload() {
       posterDate: contract.posterDate || '',
       posterWindow: contract.posterWindow || '',
       perfOriginal: contract.perfOriginal || '',
-      perfParams: contract.perfParams || { R1: '', R2: '', F1: '', F2: '' },
+      perfParams: contract.perfParams || { R1: '', R2: '', F1: '', F2: '', "R'": '' },
     })),
   };
 }
@@ -659,7 +659,7 @@ function applyGeneratedRows() {
 }
 
 function emptyPerfParams() {
-  return { R1: '', R2: '', F1: '', F2: '' };
+  return { R1: '', R2: '', F1: '', F2: '', "R'": '' };
 }
 
 function ensurePerfState(contract) {
@@ -674,7 +674,7 @@ function ensurePerfState(contract) {
 }
 
 function perfParamsFilled(params) {
-  return ['R1', 'R2', 'F1', 'F2'].some(key => String(params?.[key] || '').trim());
+  return ['R1', 'R2', 'F1', 'F2', "R'"].some(key => String(params?.[key] || '').trim());
 }
 
 function applyPerfFill(contract) {
@@ -690,7 +690,7 @@ function perfParamControls(contract) {
   ensurePerfState(contract);
   const tier = performanceFeeTier(contract.perfOriginal);
   if (!tier) return '';
-  const keys = tier === 'two' ? ['R1', 'R2', 'F1', 'F2'] : ['R1', 'F1'];
+  const keys = tier === 'two' ? ['R1', 'R2', 'F1', 'F2'] : tier === 'prime' ? ["R'"] : ['R1', 'F1'];
   return `<div class="perf-fee-params" data-perf-tier="${tier}">${keys.map(key => `
     <label>${key}<input data-perf-param="${key}" type="text" autocomplete="off" value="${escapeHtml(contract.perfParams[key] || '')}"></label>`).join('')}</div>`;
 }

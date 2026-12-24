@@ -150,28 +150,38 @@ function feeSymbolPattern() {
   return /(^|[^A-Za-z0-9])(F1\/F2|R2|R1|F2|F1)(?![A-Za-z0-9])/g;
 }
 
+function rPrimePattern() {
+  return /(^|[^A-Za-z0-9])R['’′‘‛＇](?![A-Za-z0-9])/g;
+}
+
 function hasFeeSymbol(text, symbol) {
   const pattern = new RegExp(`(^|[^A-Za-z0-9])${symbol.replace("/", "\\/")}(?![A-Za-z0-9])`);
   return pattern.test(String(text || ""));
 }
 
-/** Two-tier when the extracted formula still has R2 and/or F2. Single-tier otherwise, if R1 or F1 remain. */
+function hasRPrime(text) {
+  return /(^|[^A-Za-z0-9])R['’′‘‛＇](?![A-Za-z0-9])/.test(String(text || ""));
+}
+
+/** Two-tier when the extracted formula still has R2 and/or F2. Single-tier if only R1/F1 remain. Prime when the text uses only R'. */
 export function performanceFeeTier(text) {
   const source = String(text || "");
   if (hasFeeSymbol(source, "R2") || hasFeeSymbol(source, "F2") || hasFeeSymbol(source, "F1/F2")) return "two";
   if (hasFeeSymbol(source, "R1") || hasFeeSymbol(source, "F1")) return "single";
+  if (hasRPrime(source)) return "prime";
   return "";
 }
 
-/** Substitute filled R1/R2/F1/F2 into the original extracted 业绩报酬 text. Empty inputs keep the symbols. */
+/** Substitute filled R1/R2/F1/F2/R' into the original extracted 业绩报酬 text. Empty inputs keep the symbols. */
 export function fillPerformanceFee(original, params = {}) {
   const values = {
     R1: feeParamValue(params, "R1"),
     R2: feeParamValue(params, "R2"),
     F1: feeParamValue(params, "F1"),
     F2: feeParamValue(params, "F2"),
+    "R'": feeParamValue(params, "R'"),
   };
-  return String(original || "").replace(feeSymbolPattern(), (match, prefix, symbol) => {
+  const filled = String(original || "").replace(feeSymbolPattern(), (match, prefix, symbol) => {
     if (symbol === "F1/F2") {
       if (values.F1 && values.F2) return `${prefix}${values.F1}/${values.F2}`;
       if (values.F1) return `${prefix}${values.F1}/F2`;
@@ -180,6 +190,8 @@ export function fillPerformanceFee(original, params = {}) {
     }
     return values[symbol] ? `${prefix}${values[symbol]}` : match;
   });
+  if (!values["R'"]) return filled;
+  return filled.replace(rPrimePattern(), (_, prefix) => `${prefix}${values["R'"]}`);
 }
 
 function riskText(core, channel, salesCode) {
