@@ -439,8 +439,18 @@ const singleTierFee = `业绩报酬计提标准为：
 业绩报酬计提标准以公告为准。业绩报酬计提日为计划分红登记日、投资者退出日和计划终止日。业绩报酬计提基准不构成收益承诺，实际收益可能低于该业绩报酬计提基准。`;
 check(performanceFeeTier(twoTierFee) === 'two', '公式里出现 R2 或 F2 时按两档计提');
 check(performanceFeeTier(singleTierFee) === 'single', '只有 R1 和 F1 时按单档计提');
+check(performanceFeeTier(twoTierFee) !== 'prime' && performanceFeeTier(singleTierFee) !== 'prime', '已有 R1/F1 或 R2/F2 时不改走 R’ 手填');
 check(performanceFeeTier('本集合计划不收取业绩报酬。') === '', '没有计提符号时不按单档或两档');
-check(performanceFeeTier("当R≤R'时，提取60%") === '', '两端 R’ 公式不按 R1/F1 单档');
+check(performanceFeeTier("当R≤R'时，提取60%") === 'prime', '只有 R’ 的两端公式按 R’ 手填，不按 R1/F1 单档');
+const kPrimeFee = `当R'≤K'时，本集合计划不提取业绩报酬；当R'>K'时，对超过部分提取60%的业绩报酬，即E=K×(R-R')×60%×T/365。
+业绩报酬计提标准以公告为准。业绩报酬计提日为计划分红登记日、投资者退出日和计划终止日。业绩报酬计提基准不构成收益承诺，实际收益可能低于该业绩报酬计提基准。`;
+check(performanceFeeTier(kPrimeFee) === 'prime', '只出现 R’、没有 R1/R2/F1/F2 时按 R’ 手填');
+check(fillPerformanceFee(kPrimeFee, {}) === kPrimeFee, 'R’ 空着时保留 K’、R’ 和其他符号');
+const kPrimeFilled = fillPerformanceFee(kPrimeFee, { "R'": '3.2%' });
+check(kPrimeFilled.includes('当3.2%≤K\'时') && kPrimeFilled.includes('当3.2%>K\'时') && kPrimeFilled.includes('E=K×(R-3.2%)×60%×T/365') && !kPrimeFilled.includes("R'"), '填入 R’ 替换当R’≤K’、当R’>K’ 和公式里的每一个 R’，K’、单独的 R/K/T/E 和 60% 保持原样');
+check(fillPerformanceFee(kPrimeFee, { "R'": "3.2%", R1: '9%', F1: '80%' }).includes('当3.2%≤K\'时') && fillPerformanceFee(kPrimeFee, { "R'": '3.2%' }).includes('当3.2%>K\'时'), 'R’ 文本不会误用 R1/F1');
+const curlyPrimeFee = "当R≤R’时，本集合计划不提取业绩报酬；当R＞R’时，对超过部分提取60%的业绩报酬，即E=K×(R-R’)×60%×T/365。";
+check(fillPerformanceFee(curlyPrimeFee, { "R'": '2.8%' }).includes('当R≤2.8%时') && fillPerformanceFee(curlyPrimeFee, { "R'": '2.8%' }).includes('当R＞2.8%时') && fillPerformanceFee(curlyPrimeFee, { "R'": '2.8%' }).includes('E=K×(R-2.8%)×60%×T/365') && fillPerformanceFee(curlyPrimeFee, { "R'": '2.8%' }).includes('E=K×'), '弯引号 R’ 也会被填入值替换，单独的 R 和 K 不动');
 const twoFilled = fillPerformanceFee(twoTierFee, { R1: '2.3%', R2: '2.55%', F1: '5%', F2: '50%' });
 check(twoFilled.includes('当R≤2.3%时') && twoFilled.includes('当2.3%＜R≤2.55%时') && twoFilled.includes('提取5%比例') && twoFilled.includes('提取50%的业绩报酬') && twoFilled.includes('E=K×[(R-2.55%)×50%+（2.55%-2.3%）×5%]×（T÷365）'), '两档参数写入业绩报酬原文');
 check(twoFilled.includes('年华收益率') && twoFilled.includes('E=K×（R-2.3%）×5%×(T÷365)') && !twoFilled.includes('R1') && !twoFilled.includes('R2') && !twoFilled.includes('F1') && !twoFilled.includes('F2'), '替换时保留抽取原文用词，且不改动单独的 R、K、T、E');
