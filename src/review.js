@@ -1,5 +1,5 @@
 import { planCompanyEdits } from './company.js';
-import { planCoverNameEdits, planElementEdits, planProductCodeEdits, planProductNameSweep, productCodeOf } from './element-review.js?v=33';
+import { planCoverNameEdits, planElementEdits, planProductCodeEdits, planProductNameSweep, productCodeOf } from './element-review.js?v=34';
 import { planLockEdits } from './lock.js';
 import { planManagerEdits } from './managers.js';
 import { isComparableStrategyProduct, officialNameForProduct, officialNameFromParagraphs, officialProductName, planPerformanceEdits, productCodeFromParagraphs, productFitsCurrent } from './performance.js';

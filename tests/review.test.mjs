@@ -246,6 +246,48 @@ const feePlan = planElementEdits(elementRows, [
   { label: '参与/退出费率', value: '认购费率：0.2%。' },
 ]);
 check(feePlan.edits.some(edit => edit.before === '0%' && edit.after === '认购费率：0.2%。'), '参与/退出费率仍对上一页通里的同名格子');
+const splitFeeRows = [
+  cell('n', '产品名称', 'fees', 0, 0), cell('o', '旧产品', 'fees', 0, 1),
+  cell('n2', '产品类型', 'fees', 1, 0), cell('o2', '固定收益类', 'fees', 1, 1),
+  cell('p', '产品费率', 'fees', 2, 0),
+  cell('q', '固定管理费率：0.2%/年 ；托管费：', 'fees', 2, 1),
+  cell('r', '0.01%/年', 'fees', 2, 1),
+  cell('s', '业绩报酬', 'fees', 3, 0),
+  cell('t', '在符合业绩报酬计提条件时计提业绩报酬。', 'fees', 3, 1),
+  cell('u', '1）当R≤R1时，本集合计划不提取业绩报酬；', 'fees', 3, 1),
+  cell('v', '2）当R1＜R≤R2时，提取F1，即E=K×（R-R1）×F1×(D÷365)；', 'fees', 3, 1),
+  cell('w', '3）当R＞R2时，提取F2，即E=K×[(R-R2)×F2+（R2-R1）×F1]×（D÷365）；', 'fees', 3, 1),
+];
+const keptFeePlan = planElementEdits(splitFeeRows, [
+  { label: '产品名称', value: '旧产品' },
+  { label: '产品费率', value: '固定管理费率：0.2%/年；托管费率：0.01%/年' },
+  { label: '业绩报酬', value: '业绩报酬计提标准为：\n1）当R≤R1时，本集合计划不提取业绩报酬；\n2）当R1＜R≤R2时，提取F1，即E=K×（R-R1）×F1×(T÷365)；\n3）当R＞R2时，提取F2，即E=K×[(R-R2)×F2+（R2-R1）×F1]×（T÷365）；' },
+]);
+check(!keptFeePlan.edits.some(edit => edit.deleteParagraphId === 'r' || edit.before === '0.01%/年' || String(edit.before || '').includes('0.2%')), '产品费率里没变的 0.2% 和 0.01%/年 不标成删除');
+check(keptFeePlan.edits.some(edit => edit.paragraphId === 'q' && ((edit.before === '费' && edit.after === '费率') || (edit.before === '' && edit.after === '率'))), '产品费率只改托管费的用词');
+check(!keptFeePlan.edits.some(edit => edit.deleteParagraphId === 'u' || edit.deleteParagraphId === 'v' || edit.deleteParagraphId === 'w'), '业绩报酬公式段落不整段删除');
+check(keptFeePlan.edits.some(edit => edit.paragraphId === 'v' && edit.before === 'D' && edit.after === 'T') && keptFeePlan.edits.some(edit => edit.paragraphId === 'w' && edit.before === 'D' && edit.after === 'T'), '业绩报酬公式只改变动的字母');
+const sameWordingPlan = planElementEdits(splitFeeRows, [
+  { label: '产品名称', value: '旧产品' },
+  { label: '产品费率', value: '固定管理费率：0.2%/年 ；托管费：\n0.01%/年' },
+  { label: '参与/退出费率', value: '' },
+]);
+check(!sameWordingPlan.edits.some(edit => edit.label === '产品费率' || edit.label === '参与/退出费率'), '费率文字和现有可见正文一致时这一格不改，空费率也不把格子清空');
+const changedRatePlan = planElementEdits(splitFeeRows, [
+  { label: '产品名称', value: '旧产品' },
+  { label: '产品费率', value: '固定管理费率：0.3%/年；托管费率：0.02%/年' },
+]);
+check(changedRatePlan.edits.some(edit => edit.paragraphId === 'q' && edit.before === '2' && edit.after === '3') && !changedRatePlan.edits.some(edit => String(edit.before || '').includes('0.2%')), '管理费率变了只改数字');
+check(changedRatePlan.edits.some(edit => edit.paragraphId === 'r' && edit.before === '1' && edit.after === '2'), '托管费率变了只改第二行数字');
+check(!changedRatePlan.edits.some(edit => edit.deleteParagraphId === 'r' || edit.before === '0.01%/年'), '改费率数字时不删掉整行');
+const emptyFeePlan = planElementEdits(splitFeeRows, [
+  { label: '产品名称', value: '旧产品' },
+  { label: '产品费率', value: '' },
+  { label: '业绩报酬', value: '' },
+]);
+check(!emptyFeePlan.edits.length && emptyFeePlan.warnings.some(warning => warning.includes('产品费率')) && emptyFeePlan.warnings.some(warning => warning.includes('业绩报酬')), '空的产品费率和业绩报酬不把格子清空');
+check(Object.fromEntries(composeElements(extractCore('集合计划的基本情况\n名称：持有期测试集合资产管理计划\n类型：固定收益类\n存续期限\n本计划的存续期为计划成立日起【10】年。\n开放期：每周开放。\n管理费率：0.2%。\n风险评级评价为中低风险（R2）'), { channel: 'house' }))['存续期'] === '自成立之日起10年', '存续期认出【10】年和存续期写法');
+check(Object.fromEntries(composeElements(extractCore('集合计划的基本情况\n名称：持有期测试集合资产管理计划\n类型：固定收益类\n存续期限\n本集合计划存续期限为自成立之日起满10年（可展期）。\n开放期：每周开放。\n管理费率：0.2%。\n风险评级评价为中低风险（R2）'), { channel: 'house' }))['存续期'] === '本集合计划存续期限为自成立之日起满10年（可展期）。', '原来的满N年存续期仍能抽出');
 const cover = planCoverNameEdits([
   { id: 'a', part: 'word/document.xml', text: '国泰君安君享年华定开债8号' },
   { id: 'b', part: 'word/document.xml', text: '集合资产管理计划' },
@@ -470,6 +512,16 @@ const feeRows = [
 ];
 const filledFeePlan = planElementEdits(feeRows, [{ label: '业绩报酬', value: twoFilled }]);
 check(filledFeePlan.edits.some(edit => edit.before === '旧的业绩报酬' && edit.after === twoFilled && edit.after.includes('2.3%') && edit.after.includes('50%')), '填好的业绩报酬数字进入一页通要素修订');
+const filledSplitPlan = planElementEdits(splitFeeRows, [{ label: '产品名称', value: '旧产品' }, { label: '业绩报酬', value: fillPerformanceFee('在符合业绩报酬计提条件时计提业绩报酬。\n1）当R≤R1时，本集合计划不提取业绩报酬；\n2）当R1＜R≤R2时，提取F1，即E=K×（R-R1）×F1×(D÷365)；\n3）当R＞R2时，提取F2，即E=K×[(R-R2)×F2+（R2-R1）×F1]×（D÷365）；', { R1: '2.3%', R2: '2.55%', F1: '5%', F2: '50%' }) }]);
+check(!filledSplitPlan.edits.some(edit => edit.deleteParagraphId === 'u' || edit.deleteParagraphId === 'v' || edit.deleteParagraphId === 'w') && filledSplitPlan.edits.some(edit => edit.after === '2.3%' || edit.after === '5%' || edit.after === '50%' || edit.after === '.55%'), '两档数字写入时业绩报酬公式段落仍保留');
+const singleFeeRows = [
+  ...elementRows,
+  cell('n', '业绩报酬计提基准', 'facts', 5, 0), cell('o', '旧的业绩报酬', 'facts', 5, 1),
+];
+const singlePlan = planElementEdits(singleFeeRows, [{ label: '业绩报酬', value: singleFilled }]);
+check(singlePlan.edits.some(edit => edit.after === singleFilled && edit.after.includes('3.5%') && edit.after.includes('20%')), '单档填好的业绩报酬进入一页通要素修订');
+const primePlan = planElementEdits(singleFeeRows, [{ label: '业绩报酬', value: kPrimeFilled }]);
+check(primePlan.edits.some(edit => edit.after === kPrimeFilled && edit.after.includes('3.2%')), 'R’ 填好的业绩报酬进入一页通要素修订');
 
 const samplePager = '/cursor/stores/bc-b08ad689-1d87-4845-ade2-9de5031d077a/uploads/【一页通  202612】国泰君安福星君享（信用优享）12个月3号 (1).docx';
 if (existsSync(samplePager)) {
