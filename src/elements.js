@@ -14,7 +14,7 @@ export function extractCore(raw) {
     || investmentBlock(basic, /(?:^|\n)\s*(?:[（(]?[0-9一二三四五六七八九十]+[）).、．]\s*)?投资范围[：:]?/, /投资比例/));
   const ratio = compact(investmentBlock(basic, /投资比例/, /产品风险等级|风险评级评价为/));
   const strategy = fieldStrategy(text);
-  const duration = fieldDuration(basic);
+  const duration = fieldDuration(basic) || fieldDuration(text);
   const opening = fieldOpening(basic);
   const lock = fieldLock(text);
   const fees = fieldFees(basic, text);
@@ -310,14 +310,21 @@ function investmentBlock(basic, anchorRe, stopRe) {
   return "";
 }
 
+function unwrapDurationNumbers(text) {
+  return String(text || "").replace(/[【\[]\s*([0-9０-９]+)\s*[】\]]/g, "$1");
+}
+
 function fieldDuration(basic) {
-  const months = basic.match(/存续期限(?:为)?\s*(?:自成立之日起)?\s*((?:满)?\s*[0-9０-９]+\s*个月(?:（可展期）|\(可展期\))?)/);
+  const source = unwrapDurationNumbers(basic);
+  const months = source.match(/存续期(?:限)?(?:为)?\s*(?:自成立之日起|计划成立日起|成立日起)?\s*((?:满)?\s*[0-9０-９]+\s*个月(?:（可展期）|\(可展期\))?)/)
+    || source.match(/存续期(?:限)?[\s\S]{0,80}?((?:满)?\s*[0-9０-９]+\s*个月(?:（可展期）|\(可展期\))?)/);
   if (months) {
     const span = months[1].replace(/\s+/g, "").replace(/^自成立之日起/, "");
     const sentence = `本集合计划存续期限为自成立之日起${span}`;
     return sentence.endsWith("。") ? sentence : `${sentence}。`;
   }
-  const m = basic.match(/存续期限(?:为)?\s*(?:自成立之日起)?\s*((?:满)?\s*[0-9０-９一二三四五六七八九十]+\s*年(?:（可展期）|\(可展期\))?)/);
+  const m = source.match(/存续期(?:限)?(?:为)?\s*(?:自成立之日起|计划成立日起|成立日起)?\s*((?:满)?\s*[0-9０-９一二三四五六七八九十]+\s*年(?:（可展期）|\(可展期\))?)/)
+    || source.match(/存续期(?:限)?[\s\S]{0,80}?(?:为|日起)\s*((?:满)?\s*[0-9０-９一二三四五六七八九十]+\s*年(?:（可展期）|\(可展期\))?)/);
   if (!m) return "";
   const years = m[1].replace(/\s+/g, "");
   if (years.startsWith("满")) {

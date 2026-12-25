@@ -1,3 +1,5 @@
+import { alignLines, textDiff } from './diff.js';
+
 const LABELS = [
   ['产品名称', /^产品名称$/],
   ['管理人', /^(?:集合|资产)?管理人$/],
@@ -48,6 +50,13 @@ export function planElementEdits(paragraphs, rows) {
     }
     const joined = valueParagraphs.map(paragraph => paragraph.text.trim()).join('\n');
     if (compact(joined) === compact(item.value)) continue;
+    if (FEE_LABELS.has(item.key)) {
+      const feeEdits = planFeeCellEdits(valueParagraphs, item.value, item.key);
+      if (!feeEdits.length) continue;
+      edits.push(...feeEdits);
+      labels.push(item.key);
+      continue;
+    }
     const [first, ...rest] = valueParagraphs;
     const before = first.text.trim();
     edits.push({
@@ -219,4 +228,123 @@ function canonicalLabel(text) {
 
 function compact(value) {
   return String(value || '').replace(/\s+/g, '').replace(/\(/g, '（').replace(/\)/g, '）');
+}
+
+const FEE_LABELS = new Set(['参与/退出费率', '产品费率', '业绩报酬']);
+
+function planFeeCellEdits(paragraphs, value, label) {
+  const next = String(value || '').trim();
+  if (!next || !paragraphs.length) return [];
+  if (label === '产品费率') return planProductFeeEdits(paragraphs, next);
+  const targetLines = next.split('\n').map(line => line.trim()).filter(Boolean);
+  if (paragraphs.length === 1) return replaceFeeParagraph(paragraphs[0], next, label);
+  if (paragraphs.length === targetLines.length) {
+    return paragraphs.flatMap((paragraph, index) => paragraphDiffEdits(paragraph, targetLines[index], label));
+  }
+  return alignFeeParagraphs(paragraphs, targetLines, next, label);
+}
+
+function planProductFeeEdits(paragraphs, value) {
+  const management = feeRate(value, /(?:固定)?管理费率：\s*([\d.]+)\s*%/);
+  const custody = feeRate(value, /托管费率：\s*([\d.]+)\s*%/);
+  if (paragraphs.length === 1) {
+    const current = paragraphs[0].text.trim();
+    if (sameFeeRates(current, value) && compact(current).includes(compact(value))) return [];
+    const next = rewriteProductFeeLine(current, management, custody, value);
+    return paragraphDiffEdits(paragraphs[0], next, '产品费率');
+  }
+  const edits = [];
+  for (const paragraph of paragraphs) {
+    const current = paragraph.text.trim();
+    let next = current;
+    if (/^[\d.]+%\s*\/\s*年$/.test(current) && custody) {
+      next = current.replace(/^[\d.]+%/, `${custody}%`);
+    } else {
+      next = rewriteProductFeeLine(current, management, custody, current);
+    }
+    edits.push(...paragraphDiffEdits(paragraph, next, '产品费率'));
+  }
+  return edits;
+}
+
+function rewriteProductFeeLine(current, management, custody, fallback) {
+  let next = current;
+  if (management) next = next.replace(/((?:固定)?管理费率：\s*)[\d.]+%/, `$1${management}%`);
+  if (/托管费/.test(next)) next = next.replace(/托管费率?/, '托管费率');
+  if (custody && /托管费率：\s*[\d.]+\s*%/.test(next)) {
+    next = next.replace(/(托管费率：\s*)[\d.]+%/, `$1${custody}%`);
+  }
+  return next || fallback;
+}
+
+function alignFeeParagraphs(paragraphs, targetLines, value, label) {
+  const pairs = alignLines(paragraphs.map(paragraph => paragraph.text.trim()), targetLines);
+  const edits = [];
+  let index = 0;
+  let lastId = paragraphs[0].id;
+  for (const pair of pairs) {
+    if (pair.before != null && pair.after != null) {
+      const paragraph = paragraphs[index++];
+      lastId = paragraph.id;
+      edits.push(...paragraphDiffEdits(paragraph, pair.after, label));
+      continue;
+    }
+    if (pair.before != null) {
+      const paragraph = paragraphs[index++];
+      lastId = paragraph.id;
+      if (feeTokensKept(paragraph.text, value)) continue;
+      edits.push({ deleteParagraphId: paragraph.id, label, source: 'element' });
+      continue;
+    }
+    if (pair.after) {
+      edits.push({ insertAfterId: lastId, text: pair.after, label, source: 'element' });
+    }
+  }
+  return edits;
+}
+
+function replaceFeeParagraph(paragraph, value, label) {
+  const before = paragraph.text.trim();
+  if (!before || compact(before) === compact(value)) return [];
+  return [{
+    paragraphId: paragraph.id,
+    start: paragraph.text.indexOf(before),
+    before,
+    after: value,
+    label,
+    source: 'element',
+  }];
+}
+
+function paragraphDiffEdits(paragraph, next, label) {
+  const raw = paragraph.text;
+  const before = raw.trim();
+  const target = String(next || '').trim();
+  if (!before || !target || before === target) return [];
+  const startBase = raw.indexOf(before);
+  return textDiff(before, target).map(edit => ({
+    paragraphId: paragraph.id,
+    start: startBase + edit.start,
+    before: edit.before,
+    after: edit.after,
+    label,
+    source: 'element',
+  })).filter(edit => edit.before || edit.after);
+}
+
+function feeRate(text, pattern) {
+  const found = String(text || '').match(pattern);
+  return found ? found[1] : '';
+}
+
+function sameFeeRates(left, right) {
+  const rates = text => [...String(text || '').matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map(match => match[1]).join('|');
+  return rates(left) === rates(right) && rates(left) !== '';
+}
+
+function feeTokensKept(text, value) {
+  const tokens = String(text || '').match(/\d+(?:\.\d+)?%|R1|R2|F1|F2|R['’′]/g) || [];
+  if (!tokens.length) return false;
+  const target = String(value || '');
+  return tokens.every(token => target.includes(token.replace(/[’′]/g, "'")) || target.includes(token));
 }

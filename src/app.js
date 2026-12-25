@@ -1,5 +1,5 @@
 import { companySections, selectVariant, COMPANY_LABELS } from './company.js?v=37';
-import { composeElements, extractCore, fillPerformanceFee, performanceFeeTier, withoutTierFillPrompt } from './elements.js?v=46';
+import { composeElements, extractCore, fillPerformanceFee, performanceFeeTier, withoutTierFillPrompt } from './elements.js?v=47';
 import { buildElementWorkbook, buildManagerWorkbook, parseManagerWorkbook } from './excel.js';
 import {
   buildCcbMetricsValues,
@@ -17,7 +17,7 @@ import {
   productCodeFromParagraphs,
   productFitsCurrent,
 } from './performance.js';
-import { downloadName, readDocxParagraphs, reviewOnePager } from './review.js?v=39';
+import { downloadName, readDocxParagraphs, reviewOnePager } from './review.js?v=40';
 import { parseRiskMetricsWorkbook } from './risk-excel.js';
 import { applySalesRating } from './risk.js';
 import { binaryDocText, wordKind } from './word.js';
