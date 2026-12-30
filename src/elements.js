@@ -128,6 +128,15 @@ function performanceText(core, manual) {
     }
     return withPerformanceNote(`当R≤max(0,R')时，本集合计划不提取业绩报酬；当R＞max(0,R')时，对超过部分提取${ratio}%的业绩报酬，即E=K×【R-max(0,R')】×${ratio}%×T/365。`);
   }
+  if (mode === "single" || (mode === "auto" && p.mode === "single")) {
+    const benchmark = num(manual.b1 || p.benchmark);
+    const ratio = num(manual.r1 || p.ratio);
+    if (benchmark && ratio) {
+      const sentence = String(p.sentence || "").trim()
+        || `本集合计划对年化收益率超过${benchmark}%的部分提取${ratio}%的业绩报酬。`;
+      return withPerformanceNote(sentence);
+    }
+  }
   let text;
   if (mode === "tier" || (mode === "auto" && p.mode === "tier")) {
     const b1 = num(manual.b1 || p.b1);
@@ -484,9 +493,11 @@ function fieldPerformance(basic, text = basic) {
   if (excess) return { mode: "excess", ratio: stripZero(excess[1]), variant: "max" };
   const plain = scope.match(/R\s*[≤<=]\s*R['’′][\s\S]{0,160}?R\s*[>＞]\s*R['’′][\s\S]{0,80}?(\d+(?:\.\d+)?)\s*%/);
   if (plain) return { mode: "excess", ratio: stripZero(plain[1]), variant: "plain" };
-  if (/R1/.test(basic) && /R2/.test(basic) && /5%/.test(basic) && /50%/.test(basic)) {
+  if (/R1/.test(scope) && /R2/.test(scope) && /5%/.test(scope) && /50%/.test(scope)) {
     return { mode: "tier", r1: "5", r2: "50" };
   }
+  const single = singleExcessFee(scope);
+  if (single) return single;
   const stated = basic.match(/计提基准\s*(\d+(?:\.\d+)?)\s*%[^。\n]{0,24}?提取\s*(\d+(?:\.\d+)?)\s*%/)
     || text.match(/计提基准\s*(\d+(?:\.\d+)?)\s*%[^。\n]{0,24}?提取\s*(\d+(?:\.\d+)?)\s*%/);
   if (stated) return { mode: "single", benchmark: stripZero(stated[1]), ratio: stripZero(stated[2]) };
@@ -496,6 +507,23 @@ function fieldPerformance(basic, text = basic) {
     || text.match(/提取\s*(\d+(?:\.\d+)?)\s*%[^。\n]{0,12}(?:作为)?(?:管理人)?业绩报酬/);
   if (loose) return { mode: "announce", ratio: stripZero(loose[1]) };
   return { mode: "announce" };
+}
+
+function singleExcessFee(scope) {
+  if (hasFeeSymbol(scope, "R2") || hasFeeSymbol(scope, "F2")) return null;
+  const found = scope.match(/([^。\n]*?(?:年化收益率|年化收益)[^。\n]*?超过\s*(\d+(?:\.\d+)?)\s*%\s*的部分提取\s*(\d+(?:\.\d+)?)\s*%[^。\n]*)/)
+    || scope.match(/([^。\n]*?超过\s*(\d+(?:\.\d+)?)\s*%\s*的部分提取\s*(\d+(?:\.\d+)?)\s*%[^。\n]*业绩报酬[^。\n]*)/);
+  if (!found) return null;
+  const sentence = found[1]
+    .replace(/具体详见.*$/, "")
+    .replace(/[。.\s]*$/, "")
+    .trim();
+  return {
+    mode: "single",
+    benchmark: stripZero(found[2]),
+    ratio: stripZero(found[3]),
+    sentence: sentence ? `${sentence}。` : "",
+  };
 }
 
 /** Copy the cycle-style definition + formula + accrual-day + standard block as written. */
