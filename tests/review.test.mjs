@@ -9,7 +9,7 @@ import { textDiff } from '../src/diff.js';
 import { applyParagraphEdits } from '../src/revise.js';
 import { collectParagraphs, parseXml, visibleText } from '../src/xml.js';
 import { planRiskEdits, parseRiskStatement } from '../src/risk.js';
-import { composeElements, contractManagerNames, extractCore, fillPerformanceFee, performanceFeeTier, withoutTierFillPrompt } from '../src/elements.js';
+import { composeElements, contractManagerNames, correctAnnualizedYieldTypo, extractCore, fillPerformanceFee, performanceFeeTier, withoutTierFillPrompt } from '../src/elements.js';
 import { planCoverNameEdits, planElementEdits, planProductCodeEdits } from '../src/element-review.js';
 import { planManagerEdits } from '../src/managers.js';
 import { planLockEdits } from '../src/lock.js';
@@ -396,11 +396,28 @@ const waivedFee = composeElements(extractCore('业绩报酬\n本集合计划管�
 check(waivedFee === '本集合计划不收取业绩报酬。', '合同写不提取业绩报酬时也改成不收取');
 const chargedFee = composeElements(extractCore('业绩报酬计提基准 3.5% ，提取 20% 作为业绩报酬。'), { channel: 'house' }).find(row => row[0] === '业绩报酬')[1];
 const feeEnding = "业绩报酬计提标准以公告为准。业绩报酬计提日为计划分红登记日、投资者退出日和计划终止日。业绩报酬计提基准不构成收益承诺，实际收益可能低于该业绩报酬计提基准。";
-check(chargedFee.startsWith("业绩报酬计提标准为：") && chargedFee.includes("超过3.5%的部分提取20%的业绩报酬。") && chargedFee.endsWith(feeEnding) && !chargedFee.includes("（业绩报酬计提标准以公告为准）"), "有业绩报酬时，计提标准以公告为准这段写在最后");
+check(chargedFee.includes("超过3.5%的部分提取20%") && chargedFee.endsWith(feeEnding) && !chargedFee.includes("1）当R≤R1时") && !chargedFee.includes("R2") && !chargedFee.includes("（业绩报酬计提标准以公告为准）"), "写明超过某一基准提取一档比例时，按单档写出，不套两档标准");
+const singleExcessContract = [
+  '集合计划的基本情况',
+  '名称：测试单档集合资产管理计划',
+  '类型：固定收益类集合资产管理计划',
+  '存续期限',
+  '本集合计划存续期限为自成立之日起满3年（可展期）。',
+  '开放期：每月开放。',
+  '管理费率：1.0%。',
+  '风险评级评价为中风险（R3）',
+  '6、业绩报酬',
+  '管理人对年化收益率（R）超过6%的部分提取15%作为管理人业绩报酬。具体详见本合同第21部分集合计划的费用、业绩报酬。',
+].join('\n');
+const singleExcessFee = composeElements(extractCore(singleExcessContract), { channel: 'house' }).find(row => row[0] === '业绩报酬')[1];
+check(extractCore(singleExcessContract).performance.mode === 'single' && extractCore(singleExcessContract).performance.benchmark === '6' && extractCore(singleExcessContract).performance.ratio === '15', '超过6%提取15%识别为单档');
+check(singleExcessFee.includes('超过6%的部分提取15%') && singleExcessFee.includes('年化收益率') && !singleExcessFee.includes('年华收益率') && !singleExcessFee.includes('1）当R≤R1时') && !singleExcessFee.includes('R1') && !singleExcessFee.includes('R2') && !singleExcessFee.includes('F1') && !singleExcessFee.includes('F2') && singleExcessFee.endsWith(feeEnding), '单档超过固定比例时保留合同用词并写入6%和15%，不出现两档符号');
+check(performanceFeeTier(singleExcessFee) === '', '单档且数字已写明时不再要求填写 R1/R2/F1/F2');
 const excessFee = composeElements(extractCore("6、业绩报酬\nR≤max(0,R’)\n0\nR＞max(0,R’)\n20%\nE=K×【R-max(0,R’)】×20%×T/365"), { channel: "house" }).find(row => row[0] === "业绩报酬")[1];
 check(excessFee.startsWith("当R≤max(0,R')时，本集合计划不提取业绩报酬；当R＞max(0,R')时，对超过部分提取20%的业绩报酬") && !excessFee.includes("1）当R≤R1时") && excessFee.endsWith(feeEnding), "超过计提基准只提取一档20%，不写三段标准");
 const announcedFee = composeElements(extractCore("业绩报酬\n业绩报酬计提基准以管理人公告为准。"), { channel: "house" }).find(row => row[0] === "业绩报酬")[1];
 check(announcedFee.includes("1）当R≤R1时，本集合计划不提取业绩报酬；") && !announcedFee.includes("业绩报酬计提基准以管理人公告为准") && announcedFee.endsWith(feeEnding), "只有公告基准时，不再写以管理人公告为准，结尾仍是计提标准以公告为准这段");
+check(announcedFee.includes("对年化收益率大于R1且不高于R2的收益部分提取F1的业绩报酬") && !announcedFee.includes("年华收益率"), "两档计提标准写年化收益率，不写年华收益率");
 const incompleteTierFee = composeElements(extractCore("业绩报酬\n当R≤R1时不提取。当R1＜R≤R2时提取5%。当R＞R2时提取50%。"), { channel: "house" }).find(row => row[0] === "业绩报酬")[1];
 const tierPrompt = "业绩报酬为阶梯计提。合同未写明两档基准，请在下方填写两个计提基准和两个提取比例。";
 check(incompleteTierFee.includes("1）当R≤R1时") && incompleteTierFee.endsWith(feeEnding) && !incompleteTierFee.includes(tierPrompt), "两档基准未写全时不再提示手填阶梯基准");
@@ -495,12 +512,17 @@ const curlyPrimeFee = "当R≤R’时，本集合计划不提取业绩报酬；�
 check(fillPerformanceFee(curlyPrimeFee, { "R'": '2.8%' }).includes('当R≤2.8%时') && fillPerformanceFee(curlyPrimeFee, { "R'": '2.8%' }).includes('当R＞2.8%时') && fillPerformanceFee(curlyPrimeFee, { "R'": '2.8%' }).includes('E=K×(R-2.8%)×60%×T/365') && fillPerformanceFee(curlyPrimeFee, { "R'": '2.8%' }).includes('E=K×'), '弯引号 R’ 也会被填入值替换，单独的 R 和 K 不动');
 const twoFilled = fillPerformanceFee(twoTierFee, { R1: '2.3%', R2: '2.55%', F1: '5%', F2: '50%' });
 check(twoFilled.includes('当R≤2.3%时') && twoFilled.includes('当2.3%＜R≤2.55%时') && twoFilled.includes('提取5%比例') && twoFilled.includes('提取50%的业绩报酬') && twoFilled.includes('E=K×[(R-2.55%)×50%+（2.55%-2.3%）×5%]×（T÷365）'), '两档参数写入业绩报酬原文');
-check(twoFilled.includes('年华收益率') && twoFilled.includes('E=K×（R-2.3%）×5%×(T÷365)') && !twoFilled.includes('R1') && !twoFilled.includes('R2') && !twoFilled.includes('F1') && !twoFilled.includes('F2'), '替换时保留抽取原文用词，且不改动单独的 R、K、T、E');
+check(twoFilled.includes('年化收益率') && !twoFilled.includes('年华收益率') && twoFilled.includes('E=K×（R-2.3%）×5%×(T÷365)') && !twoFilled.includes('R1') && !twoFilled.includes('R2') && !twoFilled.includes('F1') && !twoFilled.includes('F2'), '替换时保留抽取原文用词，并把年华收益率改成年化收益率，且不改动单独的 R、K、T、E');
 check(fillPerformanceFee(twoTierFee, { R1: '2.3%', F1: '5%' }).includes('当R≤2.3%时') && fillPerformanceFee(twoTierFee, { R1: '2.3%', F1: '5%' }).includes('R2') && fillPerformanceFee(twoTierFee, { R1: '2.3%', F1: '5%' }).includes('F2'), '空着的参数保留原来的符号');
 check(fillPerformanceFee(twoTierFee, { R1: '3%', R2: '4%', F1: '10%', F2: '20%' }).includes('当R≤3%时') && !fillPerformanceFee(twoTierFee, { R1: '3%', R2: '4%', F1: '10%', F2: '20%' }).includes('2.3%'), '改参数时从原文重新代入');
 check(!fillPerformanceFee(twoFilled, { R1: '3%', R2: '4%', F1: '10%', F2: '20%' }).includes('当R≤3%时'), '已经代入数字的文本不能再当原文用');
 check(fillPerformanceFee(twoTierFee, { R1: '3%', R2: '4%', F1: '10%', F2: '20%' }).includes('×20%'), '改参数后按新数字重写');
-check(fillPerformanceFee(twoTierFee, {}) === twoTierFee, '参数都空时业绩报酬保持抽取原文');
+check(fillPerformanceFee(twoTierFee, {}) === twoTierFee.split('年华收益率').join('年化收益率'), '参数都空时保持抽取原文，只把年华收益率改成年化收益率');
+check(correctAnnualizedYieldTypo('君享年华定开债12M122号') === '君享年华定开债12M122号', '产品名里的年华不改');
+check(withoutTierFillPrompt(twoTierFee).includes('年化收益率') && !withoutTierFillPrompt(twoTierFee).includes('年华收益率'), '旧稿里的年华收益率也会改成年化收益率');
+const typoCycle = cyclePerfBlock.replace('年化收益率R=', '年华收益率R=');
+const typoCycleFee = composeElements(extractCore(cycleContract.replace(cyclePerfBlock, typoCycle)), { channel: 'house' }).find(row => row[0] === '业绩报酬')[1];
+check(typoCycleFee.includes('年化收益率R=') && !typoCycleFee.includes('年华收益率'), '运作周期原文若写成了年华收益率，要素表改成年化收益率');
 const slashFee = '提取比例为F1/F2，基准为R1、R2。';
 check(fillPerformanceFee(slashFee, { R1: '2%', R2: '3%', F1: '10%', F2: '20%' }) === '提取比例为10%/20%，基准为2%、3%。', '先替换 F1/F2，再替换单独的 F1、F2');
 const singleFilled = fillPerformanceFee(singleTierFee, { R1: '3.5%', F1: '20%' });

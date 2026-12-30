@@ -66,17 +66,22 @@ const NO_PERFORMANCE_FEE = "本集合计划不收取业绩报酬。";
 const TIER_FILL_PROMPT = "业绩报酬为阶梯计提。合同未写明两档基准，请在下方填写两个计提基准和两个提取比例。";
 
 export function withoutTierFillPrompt(text) {
-  return String(text || "")
+  return correctAnnualizedYieldTypo(String(text || "")
     .split(TIER_FILL_PROMPT).join("")
     .replace(/\n{2,}/g, "\n")
-    .trim();
+    .trim());
+}
+
+/** 业绩报酬里把「年华收益率」写成「年化收益率」。产品名里的「年华」不改。 */
+export function correctAnnualizedYieldTypo(text) {
+  return String(text || "").split("年华收益率").join("年化收益率");
 }
 
 const PERFORMANCE_FEE_NOTE = "业绩报酬计提标准以公告为准。业绩报酬计提日为计划分红登记日、投资者退出日和计划终止日。业绩报酬计提基准不构成收益承诺，实际收益可能低于该业绩报酬计提基准。";
 const PERFORMANCE_FEE_STANDARD = `业绩报酬计提标准为：
 1）当R≤R1时，本集合计划不提取业绩报酬；
 2）当R1＜R≤R2时，对年化收益率大于R1且不高于R2的收益部分提取F1比例的业绩报酬，即E=K×（R-R1）×F1×(T÷365)；
-3）当R＞R2时，对年化收益率高于R2的收益部分提取F2的业绩报酬及对年华收益率大于R1且不高于R2的收益部分提取F1的业绩报酬，即E=K×[(R-R2)×F2+（R2-R1）×F1]×（T÷365）`;
+3）当R＞R2时，对年化收益率高于R2的收益部分提取F2的业绩报酬及对年化收益率大于R1且不高于R2的收益部分提取F1的业绩报酬，即E=K×[(R-R2)×F2+（R2-R1）×F1]×（T÷365）`;
 
 function withPerformanceNote(text) {
   const body = String(text || "")
@@ -122,6 +127,15 @@ function performanceText(core, manual) {
       return withPerformanceNote(`当R≤R'时，本集合计划不提取业绩报酬；当R＞R'时，对超过部分提取${ratio}%的业绩报酬，即E=K×(R-R')×${ratio}%×T/365。`);
     }
     return withPerformanceNote(`当R≤max(0,R')时，本集合计划不提取业绩报酬；当R＞max(0,R')时，对超过部分提取${ratio}%的业绩报酬，即E=K×【R-max(0,R')】×${ratio}%×T/365。`);
+  }
+  if (mode === "single" || (mode === "auto" && p.mode === "single")) {
+    const benchmark = num(manual.b1 || p.benchmark);
+    const ratio = num(manual.r1 || p.ratio);
+    if (benchmark && ratio) {
+      const sentence = String(p.sentence || "").trim()
+        || `本集合计划对年化收益率超过${benchmark}%的部分提取${ratio}%的业绩报酬。`;
+      return withPerformanceNote(sentence);
+    }
   }
   let text;
   if (mode === "tier" || (mode === "auto" && p.mode === "tier")) {
@@ -174,6 +188,7 @@ export function performanceFeeTier(text) {
 
 /** Substitute filled R1/R2/F1/F2/R' into the original extracted 业绩报酬 text. Empty inputs keep the symbols. */
 export function fillPerformanceFee(original, params = {}) {
+  original = correctAnnualizedYieldTypo(original);
   const values = {
     R1: feeParamValue(params, "R1"),
     R2: feeParamValue(params, "R2"),
@@ -478,9 +493,11 @@ function fieldPerformance(basic, text = basic) {
   if (excess) return { mode: "excess", ratio: stripZero(excess[1]), variant: "max" };
   const plain = scope.match(/R\s*[≤<=]\s*R['’′][\s\S]{0,160}?R\s*[>＞]\s*R['’′][\s\S]{0,80}?(\d+(?:\.\d+)?)\s*%/);
   if (plain) return { mode: "excess", ratio: stripZero(plain[1]), variant: "plain" };
-  if (/R1/.test(basic) && /R2/.test(basic) && /5%/.test(basic) && /50%/.test(basic)) {
+  if (/R1/.test(scope) && /R2/.test(scope) && /5%/.test(scope) && /50%/.test(scope)) {
     return { mode: "tier", r1: "5", r2: "50" };
   }
+  const single = singleExcessFee(scope);
+  if (single) return single;
   const stated = basic.match(/计提基准\s*(\d+(?:\.\d+)?)\s*%[^。\n]{0,24}?提取\s*(\d+(?:\.\d+)?)\s*%/)
     || text.match(/计提基准\s*(\d+(?:\.\d+)?)\s*%[^。\n]{0,24}?提取\s*(\d+(?:\.\d+)?)\s*%/);
   if (stated) return { mode: "single", benchmark: stripZero(stated[1]), ratio: stripZero(stated[2]) };
@@ -490,6 +507,23 @@ function fieldPerformance(basic, text = basic) {
     || text.match(/提取\s*(\d+(?:\.\d+)?)\s*%[^。\n]{0,12}(?:作为)?(?:管理人)?业绩报酬/);
   if (loose) return { mode: "announce", ratio: stripZero(loose[1]) };
   return { mode: "announce" };
+}
+
+function singleExcessFee(scope) {
+  if (hasFeeSymbol(scope, "R2") || hasFeeSymbol(scope, "F2")) return null;
+  const found = scope.match(/([^。\n]*?(?:年化收益率|年化收益)[^。\n]*?超过\s*(\d+(?:\.\d+)?)\s*%\s*的部分提取\s*(\d+(?:\.\d+)?)\s*%[^。\n]*)/)
+    || scope.match(/([^。\n]*?超过\s*(\d+(?:\.\d+)?)\s*%\s*的部分提取\s*(\d+(?:\.\d+)?)\s*%[^。\n]*业绩报酬[^。\n]*)/);
+  if (!found) return null;
+  const sentence = found[1]
+    .replace(/具体详见.*$/, "")
+    .replace(/[。.\s]*$/, "")
+    .trim();
+  return {
+    mode: "single",
+    benchmark: stripZero(found[2]),
+    ratio: stripZero(found[3]),
+    sentence: sentence ? `${sentence}。` : "",
+  };
 }
 
 /** Copy the cycle-style definition + formula + accrual-day + standard block as written. */

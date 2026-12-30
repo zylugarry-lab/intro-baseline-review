@@ -1,5 +1,5 @@
 import { companySections, selectVariant, COMPANY_LABELS } from './company.js?v=37';
-import { composeElements, extractCore, fillPerformanceFee, performanceFeeTier, withoutTierFillPrompt } from './elements.js?v=47';
+import { composeElements, extractCore, fillPerformanceFee, performanceFeeTier, withoutTierFillPrompt } from './elements.js?v=49';
 import { buildElementWorkbook, buildManagerWorkbook, parseManagerWorkbook } from './excel.js';
 import {
   buildCcbMetricsValues,
