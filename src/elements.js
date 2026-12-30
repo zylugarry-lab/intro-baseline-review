@@ -66,17 +66,22 @@ const NO_PERFORMANCE_FEE = "本集合计划不收取业绩报酬。";
 const TIER_FILL_PROMPT = "业绩报酬为阶梯计提。合同未写明两档基准，请在下方填写两个计提基准和两个提取比例。";
 
 export function withoutTierFillPrompt(text) {
-  return String(text || "")
+  return correctAnnualizedYieldTypo(String(text || "")
     .split(TIER_FILL_PROMPT).join("")
     .replace(/\n{2,}/g, "\n")
-    .trim();
+    .trim());
+}
+
+/** 业绩报酬里把「年华收益率」写成「年化收益率」。产品名里的「年华」不改。 */
+export function correctAnnualizedYieldTypo(text) {
+  return String(text || "").split("年华收益率").join("年化收益率");
 }
 
 const PERFORMANCE_FEE_NOTE = "业绩报酬计提标准以公告为准。业绩报酬计提日为计划分红登记日、投资者退出日和计划终止日。业绩报酬计提基准不构成收益承诺，实际收益可能低于该业绩报酬计提基准。";
 const PERFORMANCE_FEE_STANDARD = `业绩报酬计提标准为：
 1）当R≤R1时，本集合计划不提取业绩报酬；
 2）当R1＜R≤R2时，对年化收益率大于R1且不高于R2的收益部分提取F1比例的业绩报酬，即E=K×（R-R1）×F1×(T÷365)；
-3）当R＞R2时，对年化收益率高于R2的收益部分提取F2的业绩报酬及对年华收益率大于R1且不高于R2的收益部分提取F1的业绩报酬，即E=K×[(R-R2)×F2+（R2-R1）×F1]×（T÷365）`;
+3）当R＞R2时，对年化收益率高于R2的收益部分提取F2的业绩报酬及对年化收益率大于R1且不高于R2的收益部分提取F1的业绩报酬，即E=K×[(R-R2)×F2+（R2-R1）×F1]×（T÷365）`;
 
 function withPerformanceNote(text) {
   const body = String(text || "")
@@ -174,6 +179,7 @@ export function performanceFeeTier(text) {
 
 /** Substitute filled R1/R2/F1/F2/R' into the original extracted 业绩报酬 text. Empty inputs keep the symbols. */
 export function fillPerformanceFee(original, params = {}) {
+  original = correctAnnualizedYieldTypo(original);
   const values = {
     R1: feeParamValue(params, "R1"),
     R2: feeParamValue(params, "R2"),
